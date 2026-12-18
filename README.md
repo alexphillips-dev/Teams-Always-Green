@@ -11,11 +11,11 @@
   <a href="#requirements"><img alt="Windows PowerShell 5.1" src="https://img.shields.io/badge/PowerShell-5.1-5391FE?style=flat-square"></a>
   <a href="#install-notes"><img alt="Portable" src="https://img.shields.io/badge/Portable-Yes-22C55E?style=flat-square"></a>
   <br>
-  <a href="#what-it-does"><img alt="No application logs on dev" src="https://img.shields.io/badge/Dev_App_Logging-None-22C55E?style=flat-square"></a>
+  <a href="#what-it-does"><img alt="No application logs" src="https://img.shields.io/badge/App_Logging-None-22C55E?style=flat-square"></a>
   <a href="#what-it-does"><img alt="No app telemetry" src="https://img.shields.io/badge/Telemetry-None-22C55E?style=flat-square"></a>
   <a href="https://github.com/alexphillips-dev/Teams-Always-Green"><img alt="GitHub stars" src="https://img.shields.io/github/stars/alexphillips-dev/Teams-Always-Green?label=Stars&amp;color=EAB308&amp;logo=github&amp;style=flat-square"></a>
   <a href="https://github.com/alexphillips-dev/Teams-Always-Green/issues"><img alt="Open issues" src="https://img.shields.io/github/issues/alexphillips-dev/Teams-Always-Green?label=Issues&amp;color=6264A7&amp;style=flat-square"></a>
-  <a href="https://github.com/alexphillips-dev/Teams-Always-Green/commits/dev/"><img alt="Last commit on dev" src="https://img.shields.io/github/last-commit/alexphillips-dev/Teams-Always-Green/dev?label=Last%20Commit&amp;color=22C55E&amp;style=flat-square"></a>
+  <a href="https://github.com/alexphillips-dev/Teams-Always-Green/commits/main/"><img alt="Last commit on main" src="https://img.shields.io/github/last-commit/alexphillips-dev/Teams-Always-Green/main?label=Last%20Commit&amp;color=22C55E&amp;style=flat-square"></a>
 </p>
 
 Teams Always Green is a bare-bones Windows tray app that keeps Microsoft Teams presence active by periodically tapping Scroll Lock without leaving Scroll Lock enabled.
@@ -29,8 +29,8 @@ Teams Always Green is not designed for malicious use or to help anyone avoid wor
 - Runs quietly from the Windows notification area.
 - Shows a green tray icon while running and a red tray icon while stopped.
 - Provides a right-click tray menu for status, next run, last run, Start/Stop, Run Once Now, Restart, and Exit.
-- Taps Scroll Lock every 60 seconds while running.
-- Keeps run times in memory on `dev`. This build writes no application logs. Release v1.0.1 still writes local logs.
+- Taps Scroll Lock every 60 seconds while running. The countdown refreshes once per second only while the tray menu is open.
+- Keeps run times in memory and writes no application logs.
 - Sends no application telemetry.
 
 ## Requirements
