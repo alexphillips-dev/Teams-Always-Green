@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/readme/Banner.png" alt="Teams Always Green Banner" width="100%" />
+  <img src="assets/readme/banner.png" alt="Teams Always Green Banner" width="100%" />
 </p>
 
 # <img src="https://raw.githubusercontent.com/alexphillips-dev/Teams-Always-Green/refs/heads/main/assets/icons/Tray_Icon.ico" alt="Teams Always Green" width="28" height="28"> Teams Always Green
@@ -21,7 +21,7 @@ Teams Always Green is not designed for malicious use or to help anyone avoid wor
 - Shows a green tray icon while running and a red tray icon while stopped.
 - Provides a right-click tray menu for status, next run, last run, Start/Stop, Run Once Now, Restart, and Exit.
 - Taps Scroll Lock every 60 seconds while running.
-- Writes simple dated logs under `%LOCALAPPDATA%\TeamsAlwaysGreen\Logs`.
+- Keeps run times in memory and writes no application logs.
 
 ## Requirements
 
@@ -80,7 +80,7 @@ Teams Always Green\
     icons\
       Tray_Icon.ico
     readme\
-      Banner.png
+      banner.png
   LICENSE
   README.md
   VERSION
@@ -91,7 +91,6 @@ Teams Always Green\
 1. Exit the app from the tray icon.
 2. Delete the app folder.
 3. If you added a Startup shortcut, delete that shortcut.
-4. Optional: delete logs from `%LOCALAPPDATA%\TeamsAlwaysGreen`.
 
 ## License
 

@@ -23,7 +23,6 @@ body:
         - Tray app
         - VBS launcher
         - Scroll Lock tap behavior
-        - Logs
         - README/documentation
         - Other
     validations:
@@ -37,6 +36,6 @@ body:
     id: details
     attributes:
       label: Details
-      description: Include screenshots, exact messages, or log snippets if helpful.
+      description: Include screenshots or exact messages if helpful.
       placeholder: Add any extra context here.
 
