@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Use this form for issues with the tray app, hidden launcher, Scroll Lock tap behavior, or logs.
+        Use this form for issues with the tray app, hidden launcher, or Scroll Lock tap behavior.
   - type: textarea
     id: bug
     attributes:
@@ -49,12 +49,6 @@ body:
     attributes:
       label: PowerShell version
       placeholder: "Run: $PSVersionTable.PSVersion"
-  - type: textarea
-    id: logs
-    attributes:
-      label: Relevant logs
-      description: Logs are under %LOCALAPPDATA%\TeamsAlwaysGreen\Logs. Paste only relevant lines and remove anything private.
-      render: text
   - type: textarea
     id: context
     attributes:

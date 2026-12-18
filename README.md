@@ -1,13 +1,22 @@
 <p align="center">
-  <img src="assets/readme/Banner.png" alt="Teams Always Green Banner" width="100%" />
+  <img src="assets/readme/banner.png" alt="Teams Always Green Banner" width="100%" />
 </p>
 
-# <img src="https://raw.githubusercontent.com/alexphillips-dev/Teams-Always-Green/refs/heads/main/assets/icons/Tray_Icon.ico" alt="Teams Always Green" width="28" height="28"> Teams Always Green
+<h1 align="center"><img src="assets/icons/Tray_Icon.ico" alt="" width="28" height="28"> Teams Always Green</h1>
 
-[![Release](https://img.shields.io/github/v/tag/alexphillips-dev/Teams-Always-Green?label=release&sort=semver&color=6264A7)](https://github.com/alexphillips-dev/Teams-Always-Green/releases/latest)
-[![License](https://img.shields.io/github/license/alexphillips-dev/Teams-Always-Green)](LICENSE)
-[![Platform](https://img.shields.io/badge/Platform-Windows-blue)](README.md#requirements)
-[![PowerShell](https://img.shields.io/badge/PowerShell-5.1-blue)](README.md#requirements)
+<p align="center">
+  <a href="https://github.com/alexphillips-dev/Teams-Always-Green/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/alexphillips-dev/Teams-Always-Green?label=Release&amp;color=6264A7&amp;logo=github&amp;style=flat-square"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/github/license/alexphillips-dev/Teams-Always-Green?label=License&amp;color=22C55E&amp;style=flat-square"></a>
+  <a href="#requirements"><img alt="Windows 10 or 11" src="https://img.shields.io/badge/Windows-10_%7C_11-0078D4?style=flat-square"></a>
+  <a href="#requirements"><img alt="Windows PowerShell 5.1" src="https://img.shields.io/badge/PowerShell-5.1-5391FE?style=flat-square"></a>
+  <a href="#install-notes"><img alt="Portable" src="https://img.shields.io/badge/Portable-Yes-22C55E?style=flat-square"></a>
+  <br>
+  <a href="#what-it-does"><img alt="No application logs" src="https://img.shields.io/badge/App_Logging-None-22C55E?style=flat-square"></a>
+  <a href="#what-it-does"><img alt="No app telemetry" src="https://img.shields.io/badge/Telemetry-None-22C55E?style=flat-square"></a>
+  <a href="https://github.com/alexphillips-dev/Teams-Always-Green"><img alt="GitHub stars" src="https://img.shields.io/github/stars/alexphillips-dev/Teams-Always-Green?label=Stars&amp;color=EAB308&amp;logo=github&amp;style=flat-square"></a>
+  <a href="https://github.com/alexphillips-dev/Teams-Always-Green/issues"><img alt="Open issues" src="https://img.shields.io/github/issues/alexphillips-dev/Teams-Always-Green?label=Issues&amp;color=6264A7&amp;style=flat-square"></a>
+  <a href="https://github.com/alexphillips-dev/Teams-Always-Green/commits/main/"><img alt="Last commit on main" src="https://img.shields.io/github/last-commit/alexphillips-dev/Teams-Always-Green/main?label=Last%20Commit&amp;color=22C55E&amp;style=flat-square"></a>
+</p>
 
 Teams Always Green is a bare-bones Windows tray app that keeps Microsoft Teams presence active by periodically tapping Scroll Lock without leaving Scroll Lock enabled.
 
@@ -20,8 +29,9 @@ Teams Always Green is not designed for malicious use or to help anyone avoid wor
 - Runs quietly from the Windows notification area.
 - Shows a green tray icon while running and a red tray icon while stopped.
 - Provides a right-click tray menu for status, next run, last run, Start/Stop, Run Once Now, Restart, and Exit.
-- Taps Scroll Lock every 60 seconds while running.
-- Writes simple dated logs under `%LOCALAPPDATA%\TeamsAlwaysGreen\Logs`.
+- Taps Scroll Lock every 60 seconds while running. The countdown refreshes once per second only while the tray menu is open.
+- Keeps run times in memory and writes no application logs.
+- Sends no application telemetry.
 
 ## Requirements
 
@@ -80,7 +90,7 @@ Teams Always Green\
     icons\
       Tray_Icon.ico
     readme\
-      Banner.png
+      banner.png
   LICENSE
   README.md
   VERSION
@@ -91,7 +101,6 @@ Teams Always Green\
 1. Exit the app from the tray icon.
 2. Delete the app folder.
 3. If you added a Startup shortcut, delete that shortcut.
-4. Optional: delete logs from `%LOCALAPPDATA%\TeamsAlwaysGreen`.
 
 ## License
 

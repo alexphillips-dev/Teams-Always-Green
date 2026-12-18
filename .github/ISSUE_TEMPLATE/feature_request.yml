@@ -30,7 +30,6 @@ body:
         - Tray menu
         - Launch behavior
         - Scroll Lock tap behavior
-        - Logging
         - README/documentation
         - Other
     validations:

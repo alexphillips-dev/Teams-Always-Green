@@ -5,6 +5,15 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+# Skip UI initialization and C# compilation on duplicate launches.
+$mutexName = "Local\TeamsAlwaysGreen-BareBones"
+$createdNew = $false
+$script:Mutex = New-Object System.Threading.Mutex($true, $mutexName, [ref]$createdNew)
+if (-not $createdNew) {
+    $script:Mutex.Dispose()
+    return
+}
+
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
@@ -54,10 +63,8 @@ public class TagMenuColorTable : ProfessionalColorTable {
 $script:AppName = "Teams Always Green"
 $script:IntervalSeconds = 60
 $script:IsRunning = $true
-$script:ToggleCount = 0
 $script:LastRunAt = $null
-$script:NextRunAt = (Get-Date).AddSeconds($script:IntervalSeconds)
-$script:IsShuttingDown = $false
+$script:Elapsed = [System.Diagnostics.Stopwatch]::new()
 $script:RunningTextColor = [System.Drawing.Color]::FromArgb(34, 197, 94)
 $script:StoppedTextColor = [System.Drawing.Color]::FromArgb(239, 68, 68)
 $script:DarkMenuBackColor = [System.Drawing.Color]::FromArgb(32, 32, 32)
@@ -65,50 +72,6 @@ $script:DarkMenuForeColor = [System.Drawing.Color]::FromArgb(245, 245, 245)
 $script:DarkMenuBorderColor = [System.Drawing.Color]::FromArgb(72, 72, 72)
 $script:DarkMenuSelectedColor = [System.Drawing.Color]::FromArgb(64, 64, 64)
 $script:DarkMenuSeparatorColor = [System.Drawing.Color]::FromArgb(88, 88, 88)
-
-$script:DataRoot = Join-Path ([Environment]::GetFolderPath("LocalApplicationData")) "TeamsAlwaysGreen"
-$script:LogDirectory = Join-Path $script:DataRoot "Logs"
-$script:LogRetentionDays = 5
-
-function Ensure-LogDirectory {
-    if (-not (Test-Path -LiteralPath $script:LogDirectory -PathType Container)) {
-        New-Item -ItemType Directory -Path $script:LogDirectory -Force | Out-Null
-    }
-}
-
-function Write-AppLog {
-    param([string]$Message)
-
-    try {
-        Ensure-LogDirectory
-        Remove-OldLogFiles
-        $logPath = Join-Path $script:LogDirectory ("Teams-Always-Green-{0}.log" -f (Get-Date).ToString("yyyy-MM-dd"))
-        $line = "[{0}] {1}" -f (Get-Date).ToString("yyyy-MM-dd HH:mm:ss"), $Message
-        Add-Content -LiteralPath $logPath -Value $line -Encoding UTF8
-    } catch {
-        $null = $_
-    }
-}
-
-function Remove-OldLogFiles {
-    try {
-        if (-not (Test-Path -LiteralPath $script:LogDirectory -PathType Container)) { return }
-        $cutoff = (Get-Date).AddDays(-[double]$script:LogRetentionDays)
-        Get-ChildItem -LiteralPath $script:LogDirectory -Filter "*.log" -File -ErrorAction Stop |
-            Where-Object { $_.LastWriteTime -lt $cutoff } |
-            Remove-Item -Force -ErrorAction SilentlyContinue
-    } catch {
-        $null = $_
-    }
-}
-
-$mutexName = "Local\TeamsAlwaysGreen-BareBones"
-$createdNew = $false
-$script:Mutex = New-Object System.Threading.Mutex($true, $mutexName, [ref]$createdNew)
-if (-not $createdNew) {
-    Write-AppLog "Another instance is already running; exiting."
-    return
-}
 
 function Resolve-AppRoot {
     $runtimeDir = $PSScriptRoot
@@ -123,7 +86,7 @@ function Get-BaseIcon {
         try {
             return New-Object System.Drawing.Icon($iconPath)
         } catch {
-            Write-AppLog ("Failed to load tray icon: {0}" -f $_.Exception.Message)
+            # Fall back to the system icon.
         }
     }
     return [System.Drawing.SystemIcons]::Application
@@ -168,27 +131,14 @@ function New-StatusIcon {
     }
 }
 
-function Format-TimeSpanShort {
-    param([TimeSpan]$TimeSpan)
-
-    if ($TimeSpan.TotalSeconds -lt 0) { return "now" }
-    if ($TimeSpan.TotalHours -ge 1) {
-        return "{0}h {1}m {2}s" -f [int]$TimeSpan.TotalHours, $TimeSpan.Minutes, $TimeSpan.Seconds
-    }
-    if ($TimeSpan.TotalMinutes -ge 1) {
-        return "{0}m {1}s" -f [int]$TimeSpan.TotalMinutes, $TimeSpan.Seconds
-    }
-    return "{0}s" -f [Math]::Max(0, [int][Math]::Ceiling($TimeSpan.TotalSeconds))
-}
-
 function Get-NextRunText {
     if (-not $script:IsRunning) { return "Next run: stopped" }
-    return "Next run: {0}" -f (Format-TimeSpanShort ($script:NextRunAt - (Get-Date)))
+    $remaining = $script:IntervalSeconds - $script:Elapsed.Elapsed.TotalSeconds
+    if ($remaining -le 0) { return "Next run: now" }
+    return "Next run: {0}s" -f [Math]::Ceiling($remaining)
 }
 
 function Invoke-PresenceTap {
-    param([string]$Reason = "timer")
-
     try {
         $key = [byte]0x91
         $keyUp = [uint32]0x0002
@@ -198,31 +148,32 @@ function Invoke-PresenceTap {
         [TagKeyboard]::keybd_event($key, 0, 0, [UIntPtr]::Zero)
         [TagKeyboard]::keybd_event($key, 0, $keyUp, [UIntPtr]::Zero)
 
-        $script:ToggleCount++
         $script:LastRunAt = Get-Date
-        $script:NextRunAt = $script:LastRunAt.AddSeconds($script:IntervalSeconds)
-        Write-AppLog ("Presence tap completed. Reason={0}; Count={1}" -f $Reason, $script:ToggleCount)
     } catch {
-        Write-AppLog ("Presence tap failed: {0}" -f $_.Exception.Message)
+        # Leave the last successful run unchanged.
     }
 }
 
 function Start-AppLoop {
     $script:IsRunning = $true
-    $script:NextRunAt = (Get-Date).AddSeconds($script:IntervalSeconds)
-    Write-AppLog "Started."
+    $script:Timer.Stop()
+    $script:Elapsed.Restart()
+    $script:Timer.Start()
+    if ($script:Menu.Visible) { $script:Countdown.Start() }
     Update-Tray
 }
 
 function Stop-AppLoop {
     $script:IsRunning = $false
-    Write-AppLog "Stopped."
+    $script:Timer.Stop()
+    $script:Countdown.Stop()
+    $script:Elapsed.Reset()
     Update-Tray
 }
 
 function Exit-App {
-    $script:IsShuttingDown = $true
-    Write-AppLog "Exiting."
+    $script:Timer.Stop()
+    $script:Countdown.Stop()
     [System.Windows.Forms.Application]::Exit()
 }
 
@@ -231,15 +182,13 @@ function Restart-App {
         $appRoot = Resolve-AppRoot
         $launcherPath = Join-Path $appRoot "Teams Always Green.VBS"
         if (-not (Test-Path -LiteralPath $launcherPath -PathType Leaf)) {
-            Write-AppLog ("Restart failed: launcher not found at {0}." -f $launcherPath)
             return
         }
 
         Start-Process -FilePath wscript.exe -ArgumentList ('"{0}"' -f $launcherPath) -WorkingDirectory $appRoot | Out-Null
-        Write-AppLog "Restart requested."
         Exit-App
     } catch {
-        Write-AppLog ("Restart failed: {0}" -f $_.Exception.Message)
+        # Keep the current instance running if the launcher fails.
     }
 }
 
@@ -387,8 +336,8 @@ $script:StartStopItem.Add_Click({
 })
 
 $script:RunOnceItem.Add_Click({
-    Invoke-PresenceTap "manual"
-    Update-Tray
+    Invoke-PresenceTap
+    if ($script:IsRunning) { Start-AppLoop } else { Update-Tray }
 })
 
 $script:ExitItem.Add_Click({ Exit-App })
@@ -404,9 +353,10 @@ $script:RestartItem.Add_Click({ Restart-App })
 [void]$script:Menu.Items.Add($script:RestartItem)
 [void]$script:Menu.Items.Add($script:ExitItem)
 $script:NotifyIcon.ContextMenuStrip = $script:Menu
-$script:Menu.Add_Opening({ Apply-SystemMenuTheme })
-Apply-SystemMenuTheme
-
+$script:Menu.Add_Opening({
+    Apply-SystemMenuTheme
+    Update-Tray
+})
 function Update-Tray {
     if (-not $script:NotifyIcon) { return }
 
@@ -419,22 +369,25 @@ function Update-Tray {
 }
 
 $script:Timer = New-Object System.Windows.Forms.Timer
-$script:Timer.Interval = 1000
+$script:Timer.Interval = $script:IntervalSeconds * 1000
 $script:Timer.Add_Tick({
-    if ($script:IsShuttingDown) { return }
-    if ($script:IsRunning -and (Get-Date) -ge $script:NextRunAt) {
-        Invoke-PresenceTap "timer"
-    }
-    Update-Tray
+    $script:Elapsed.Restart()
+    Invoke-PresenceTap
+    if ($script:Menu.Visible) { Update-Tray }
 })
-$script:Timer.Start()
+
+# Only refresh the countdown while someone can see it.
+$script:Countdown = New-Object System.Windows.Forms.Timer
+$script:Countdown.Interval = 1000
+$script:Countdown.Add_Tick({ $script:NextRunItem.Text = Get-NextRunText })
+$script:Menu.Add_Opened({ if ($script:IsRunning) { $script:Countdown.Start() } })
+$script:Menu.Add_Closed({ $script:Countdown.Stop() })
 
 [System.Windows.Forms.Application]::Add_ApplicationExit({
     try {
-        if ($script:Timer) {
-            $script:Timer.Stop()
-            $script:Timer.Dispose()
-        }
+        $script:Timer.Dispose()
+        $script:Countdown.Dispose()
+        $script:Menu.Dispose()
         if ($script:NotifyIcon) {
             $script:NotifyIcon.Visible = $false
             $script:NotifyIcon.Dispose()
@@ -451,6 +404,5 @@ $script:Timer.Start()
     }
 })
 
-Write-AppLog "Bare-bones tray runtime started."
-Update-Tray
+Start-AppLoop
 [System.Windows.Forms.Application]::Run()
