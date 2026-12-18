@@ -81,7 +81,6 @@ Teams Always Green\
       Tray_Icon.ico
     readme\
       Banner.png
-      AI_Assisted_Banner.png
   LICENSE
   README.md
   VERSION
@@ -93,16 +92,6 @@ Teams Always Green\
 2. Delete the app folder.
 3. If you added a Startup shortcut, delete that shortcut.
 4. Optional: delete logs from `%LOCALAPPDATA%\TeamsAlwaysGreen`.
-
----
-
-<p align="center">
-  <img src="assets/readme/AI_Assisted_Banner.png" alt="AI-Assisted Development Banner" width="100%" />
-</p>
-
-## Development Transparency
-
-This project is AI-assisted. AI tooling is used to help draft, refactor, test, and document changes, with final direction and release decisions kept human-led.
 
 ## License
 
