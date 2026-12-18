@@ -38,6 +38,8 @@ Teams Always Green.VBS
 
 That launcher starts the PowerShell tray app hidden, with no console window.
 
+Extract the entire ZIP first. If Windows marks the unsigned PowerShell script as downloaded, the launcher asks whether to unblock that file and run it. Choose **Yes** only after reviewing the script and trusting its source. **No** leaves it blocked and exits. Approval applies to that copy of the script. A fresh download may prompt again. The launcher leaves PowerShell execution policies unchanged.
+
 To run it directly from PowerShell:
 
 ```powershell
