@@ -1,0 +1,18 @@
+# Run on the staged file for both cmake --install and CPack.
+if(NOT DEFINED EXECUTABLE)
+  set(EXECUTABLE "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/Teams Always Green.exe")
+endif()
+file(READ "${EXECUTABLE}" dos LIMIT 2 HEX)
+file(READ "${EXECUTABLE}" offset OFFSET 60 LIMIT 4 HEX)
+string(LENGTH "${offset}" size)
+if(NOT dos STREQUAL "4d5a" OR NOT size EQUAL 8)
+  message(FATAL_ERROR "Invalid executable header in ${EXECUTABLE}")
+endif()
+# e_lfanew is a little-endian 32-bit offset to the PE signature.
+string(REGEX REPLACE "(..)(..)(..)(..)" "0x\\4\\3\\2\\1" offset "${offset}")
+math(EXPR offset "${offset}")
+file(READ "${EXECUTABLE}" pe OFFSET ${offset} LIMIT 6 HEX)
+if(NOT pe STREQUAL "504500006486")
+  message(FATAL_ERROR "Expected PE signature and AMD64 machine type (0x8664) in ${EXECUTABLE}")
+endif()
+message(STATUS "Verified Windows x64 executable")

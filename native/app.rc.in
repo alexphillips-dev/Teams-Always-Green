@@ -1,0 +1,31 @@
+#include <windows.h>
+#include "resource.h"
+
+IDI_TRAY ICON "@CMAKE_CURRENT_SOURCE_DIR@/assets/icons/Tray_Icon.ico"
+101 RCDATA "@CMAKE_CURRENT_SOURCE_DIR@/LICENSE"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
+ PRODUCTVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+BEGIN
+ BLOCK "StringFileInfo"
+ BEGIN
+  BLOCK "040904B0"
+  BEGIN
+   VALUE "CompanyName", "Alex Phillips"
+   VALUE "FileDescription", "Teams Always Green"
+   VALUE "FileVersion", "@PROJECT_VERSION@.0"
+   VALUE "InternalName", "Teams Always Green"
+   VALUE "LegalCopyright", "Copyright (c) 2026 Alex Phillips"
+   VALUE "OriginalFilename", "Teams Always Green.exe"
+   VALUE "ProductName", "Teams Always Green"
+   VALUE "ProductVersion", "@PROJECT_VERSION@"
+  END
+ END
+ BLOCK "VarFileInfo"
+ BEGIN
+  VALUE "Translation", 0x0409, 1200
+ END
+END
