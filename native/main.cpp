@@ -5,6 +5,9 @@
 #include <wtsapi32.h>
 #include <optional>
 #include <string_view>
+#ifdef TAG_TEST
+#include "cadence.h"
+#endif
 
 namespace {
 Icon statusIcon(COLORREF color) {
@@ -177,6 +180,7 @@ class App {
     unsigned shellRetries = 0;
 #ifdef TAG_TEST
     unsigned batches = 0, menuTicks = 0, restored = 0, nextDraws = 0, shellFailures = 0;
+    Cadence cadence;
     RestartFault startupFault = RestartFault::none;
     SessionMode sessionMode = SessionMode::normal;
     InputFaultMode inputFault = InputFaultMode::none;
@@ -273,6 +277,16 @@ class App {
         else PostMessageW(window, WM_CLOSE, 0, 0);
     }
 
+    void availabilityChanged() {
+        // A pending deadline means the previous state was active. A repeated
+        // notification must only reconcile the fallback polling timer.
+        if (schedule.active() == (schedule.due != 0) && syncSessionTimer()) return;
+#ifdef TAG_TEST
+        if (initialized) cadence.interrupted = true;
+#endif
+        reschedule();
+    }
+
     void cancelRestart() {
         if (child.cancel) SetEvent(child.cancel.get());
         if (child.process) KillTimer(window, restartTimer);
@@ -346,7 +360,13 @@ class App {
         case scheduleTimer: {
             const auto now = GetTickCount64();
             if (schedule.ready(now)) {
+#ifdef TAG_TEST
+                const auto before = batches;
+#endif
                 runOnce();
+#ifdef TAG_TEST
+                if (before != batches) cadence.record(now);
+#endif
                 reschedule();
             } else if (schedule.active() && schedule.due > now) {
                 // An early or stale WM_TIMER must not skip a whole interval.
@@ -387,10 +407,8 @@ class App {
             break;
         case sessionTimer:
             if (polling) {
-                const bool wasActive = schedule.active();
                 refreshSession();
-                if (wasActive != schedule.active()) reschedule();
-                else if (!checkSession) syncSessionTimer();
+                availabilityChanged();
             }
             break;
         case shellTimer:
@@ -430,7 +448,7 @@ class App {
             break;
         default: return;
         }
-        reschedule();
+        availabilityChanged();
     }
 
     void show(POINT at) {
@@ -482,6 +500,12 @@ class App {
         case FailCountdown: menu.failCountdown = argument != 0; return 1;
         case MenuFonts: return menu.hasFonts();
         case CountdownActive: return menu.ticking();
+        case BeginTiming: cadence = Cadence{schedule.due, schedule.interval}; return schedule.active();
+        case EndTiming: return cadence.finish(GetTickCount64(), batches);
+        case TotalDrift: return static_cast<LRESULT>(cadence.drift);
+        case MaxDelay: return static_cast<LRESULT>(cadence.maxDelay);
+        case MissedRuns: return static_cast<LRESULT>(cadence.missed);
+        case TimingInterrupted: return cadence.interrupted;
         case TrayVisible: return visible;
         case ShellFailures:
             notify(NIM_DELETE);
@@ -530,7 +554,7 @@ class App {
         case WM_POWERBROADCAST:
             if (w == PBT_APMSUSPEND || w == PBT_APMRESUMEAUTOMATIC || w == PBT_APMRESUMESUSPEND) {
                 schedule.sleeping = w == PBT_APMSUSPEND;
-                reschedule();
+                availabilityChanged();
             }
             return TRUE;
         case WM_WTSSESSION_CHANGE: sessionChanged(w); return 0;

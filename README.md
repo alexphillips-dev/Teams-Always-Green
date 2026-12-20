@@ -30,7 +30,7 @@ Teams Always Green is not designed for malicious use or to help anyone avoid wor
 - Schedules a pair of Scroll Lock taps every 60 seconds. Sending both taps together preserves the original toggle state when Windows accepts the full sequence.
 - Skips a tap while Scroll Lock, Ctrl, Shift, Alt or a Windows key is held down. Applications that respond to Scroll Lock may still react to the taps.
 - If Windows accepts only part of a sequence, the app tries to finish the remaining events. If recovery fails, the app stops, disables Run Once Now and shows **Check Scroll Lock**. Check your keyboard state before selecting **Start**. Windows can block even a final key release.
-- Pauses on lock, disconnect or sleep. After the session resumes, the next automatic tap is a full minute away. A manual Stop stays in effect.
+- Pauses on lock, disconnect or sleep. After the session resumes, the next automatic tap is a full minute away. Repeated unlock, reconnect and resume notifications leave the countdown alone. A manual Stop stays in effect.
 - If session notifications are unavailable, the running app retries registration and checks session state every five seconds. An unknown state pauses the schedule. Returning from a pause starts a fresh minute. Restoring notifications during uninterrupted use preserves the existing countdown.
 - Restores the tray icon after Explorer restarts. Only one instance runs per Windows session.
 - Keeps the last successful run in memory. The app writes no logs, configuration files or history, sends no telemetry and makes no network requests.
@@ -79,7 +79,7 @@ cmake --install build/native --config Release --prefix dist
 cpack --config build/native/CPackConfig.cmake -C Release -B build/packages
 ```
 
-The portable files appear in `dist` and the ZIP in `build/packages`. To build just the application, omit `-DBUILD_TESTING=ON` in a fresh build directory. The [native test guide](tests/native/README.md) covers the separate simulated-input build and resource measurements. The original [v1.0.4 scripts and baseline](legacy/v1.0.4/tests/performance/README.md) remain in the Git checkout for comparison. Neither test files nor legacy scripts ship in the native package.
+The portable files appear in `dist`. CPack creates the ZIP and its SHA-256 checksum in `build/packages`. Installation and packaging verify the executable's x64 machine type. To build just the application, omit `-DBUILD_TESTING=ON` in a fresh build directory. The [native test guide](tests/native/README.md) covers the separate simulated-input build and resource measurements. The original [v1.0.4 scripts and baseline](legacy/v1.0.4/tests/performance/README.md) remain in the Git checkout for comparison. Neither test files nor legacy scripts ship in the native package.
 
 ## License
 

@@ -1,5 +1,6 @@
 #define TAG_TEST
 #include "tray.h"
+#include "cadence.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -97,7 +98,31 @@ struct Tray {
     }
 };
 
+void cadenceTests() {
+    constexpr ULONGLONG period = 60'000, end = 72ULL * 3600 * 1000 + 3000;
+    Cadence slow{period, period};
+    for (auto now = period + 1; now <= end; now += period + 1) slow.record(now);
+    check(slow.finish(end, 4319) && slow.maxDelay == 1 && slow.drift == 4319 && !slow.missed,
+          "72 hours of 1 ms jitter rejected");
+    Cadence skipped{period, period};
+    skipped.record(period);
+    skipped.record(3 * period);
+    check(!skipped.finish(3 * period, 2) && skipped.missed == 1 && skipped.maxDelay == period,
+          "missed interval accepted");
+    Cadence single{period, period};
+    single.record(period);
+    auto late = single, early = single, paused = single;
+    check(single.finish(2 * period + 500, 1), "final dispatch grace");
+    check(!late.finish(2 * period + 5000, 1) && late.missed == 1, "missing final run accepted");
+    early.record(period + 1);
+    check(!early.finish(period + 2, 2), "early batch accepted");
+    paused.interrupted = true;
+    check(!paused.finish(period + 100, 1), "interrupted trial accepted");
+    puts("PASS simulated 72-hour drift, skipped, overdue, early and interrupted deliveries");
+}
+
 void unitTests() {
+    cadenceTests();
     Schedule s;
     s.reset(100);
     check(s.seconds(100) == 60 && s.seconds(60099) == 1 && !s.ready(60099) && s.ready(60100), "deadline");
@@ -322,6 +347,24 @@ void integrationTests(const wchar_t* path) {
     check(app.query(IsPaused), "disconnect");
     session(WTS_REMOTE_CONNECT);
     check(!app.query(IsPaused), "reconnect");
+    auto duplicateNotifications = [&] {
+        const auto due = app.query(Deadline);
+        Sleep(50); // Separate successive GetTickCount64 readings.
+        session(WTS_SESSION_UNLOCK);
+        session(WTS_CONSOLE_CONNECT);
+        session(WTS_REMOTE_CONNECT);
+        power(PBT_APMRESUMEAUTOMATIC);
+        power(PBT_APMRESUMESUSPEND);
+        check(due && app.query(Deadline) == due, "duplicate notification moved deadline");
+    };
+    duplicateNotifications();
+    const auto beforeSleep = app.query(Deadline);
+    power(PBT_APMSUSPEND);
+    check(app.query(IsPaused) && !app.query(Deadline), "suspend kept deadline");
+    power(PBT_APMRESUMEAUTOMATIC);
+    check(app.query(Deadline) > beforeSleep && app.query(Remaining) == 60, "resume lost fresh minute");
+    duplicateNotifications();
+    puts("PASS duplicate unlock, reconnect and resume preserve deadline after real transitions");
     puts("PASS duplicate, manual stop, run once, lock, suspend, resume, reconnect");
 
     menuTests(app);
@@ -338,6 +381,10 @@ void integrationTests(const wchar_t* path) {
 
     app.query(SessionFault, static_cast<LPARAM>(SessionMode::locked));
     check(app.query(SessionFallback) && app.query(IsPaused) && !app.query(Remaining), "lock on fallback");
+    power(PBT_APMSUSPEND);
+    check(!app.query(SessionPolling), "polling while asleep and locked");
+    power(PBT_APMRESUMEAUTOMATIC);
+    check(app.query(SessionPolling) && !app.query(Deadline), "wake while locked lost session retry");
     app.query(Action, RunOnce);
     check(app.query(Batches) == batches, "fallback allowed input while locked");
     app.query(SessionSample, static_cast<LPARAM>(SessionMode::unlocked));
@@ -457,6 +504,7 @@ void measure(const wchar_t* path, Command mode, unsigned seconds) {
     app.start(path);
     if (mode == Toggle) app.query(Action, Toggle);
     if (mode == RunOnce) app.query(Accelerate);
+    if (mode == Status) check(app.query(BeginTiming) != 0, "normal schedule unavailable");
     Sleep(3000);
     auto first = sample(app.process.get()), peak = first, last = first;
     const auto start = GetTickCount64();
@@ -471,6 +519,7 @@ void measure(const wchar_t* path, Command mode, unsigned seconds) {
         peak.user = std::max(peak.user, last.user);
     }
     const double elapsed = (GetTickCount64() - start) / 1000.0;
+    const bool cadenceOk = mode != Status || app.query(EndTiming) != 0;
     auto batches = app.query(Batches);
     const char* name = mode == Toggle ? "stopped" : mode == RunOnce ? "stress" : "running";
     printf("%s %.2fs, %lld batches, CPU %.3f ms (%.5f%% of one core)\n", name, elapsed, batches,
@@ -480,11 +529,14 @@ void measure(const wchar_t* path, Command mode, unsigned seconds) {
            first.privateMiB, last.privateMiB, peak.privateMiB, first.workingMiB, last.workingMiB,
            peak.workingMiB, first.handles, last.handles, peak.handles, first.gdi, last.gdi, peak.gdi,
            first.user, last.user, peak.user);
+    if (mode == Status)
+        printf("Normal timing: drift %lld ms, maximum delay %lld ms, missed %lld, interrupted %lld\n",
+               app.query(TotalDrift), app.query(MaxDelay), app.query(MissedRuns), app.query(TimingInterrupted));
     fflush(stdout);
     check(!app.query(IsPaused) && !app.query(MenuTicks), "session or menu changed workload");
     if (mode == Toggle) check(!app.query(IsRunning) && batches == 0, "stopped timer fired");
     else if (mode == RunOnce) check(batches >= seconds * 10, "stress cadence");
-    else check(batches >= seconds / 60 && batches <= (seconds + 4) / 60, "normal cadence");
+    else check(cadenceOk, "normal cadence");
     app.close();
 }
 

@@ -19,8 +19,8 @@ jobs:
         run: cmake -S . -B build/native -A x64 -DBUILD_TESTING=ON
       - name: Build
         run: cmake --build build/native --config Release --parallel
-      - name: Test scheduling and simulated keyboard input
-        run: ctest --test-dir build/native -C Release -R '^unit$' --output-on-failure
+      - name: Test scheduling, simulated keyboard input and executable architecture
+        run: ctest --test-dir build/native -C Release -E '^desktop$' --output-on-failure
       - name: Stage portable files
         run: cmake --install build/native --config Release --prefix dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

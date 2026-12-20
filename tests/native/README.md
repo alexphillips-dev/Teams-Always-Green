@@ -8,9 +8,10 @@ The portable package includes only the production EXE and the MIT license. The t
 ctest --test-dir build/native -C Release --output-on-failure
 ```
 
-- **unit** checks deadlines, held modifiers and both initial Scroll Lock states. It simulates each accepted prefix, blocked and transient recovery and a final key release. It also runs in GitHub Actions.
+- **unit** checks deadlines, held modifiers and both initial Scroll Lock states. It simulates each accepted prefix, blocked and transient recovery and a final key release. It also simulates 72 hours with 1 ms of delay per run and checks for skipped, early and overdue deliveries.
+- **architecture** reads the PE header and requires AMD64. **reject_x86** checks rejection of a 32-bit Windows binary when available. GitHub Actions runs these checks and the unit suite. Both the install and packaging steps check the staged executable.
 - **desktop** needs an unlocked interactive Windows session with Explorer running. It checks Microsoft Active Accessibility names and command states, countdown refresh and timer failure, font and timer cleanup over 40 menu cycles, duplicate startup, manual Stop, Run Once, keyboard recovery and delayed tray registration.
-- Session tests use the five-second retry timer to verify a fresh minute after unlock and an unchanged deadline after notification registration recovers without a pause. They check that a stopped app stops polling and honors the first manual request after unlock.
+- Session tests verify a fresh minute after a pause and an unchanged deadline on duplicate unlock, reconnect and resume events. They exercise the five-second retry timer, recovery without a pause, wake while locked and the first manual request after unlocking a stopped app.
 - Restart checks cover early failure, missing icon, timer failure, tray failure, timeout before and after tray transfer, cancellation by Stop and successful replacement in both running states. With a popup open, the tests check that the replacement answers Windows messages before taking ownership and that a timeout re-enables Restart in that same popup. The probe uses shortened timeouts for failure tests.
 
 The probe uses a different window class and single-instance name. Its keyboard path counts simulated batches. Only the probe includes test commands. The shipping app contains no test switch, measurement code, logging or network reporting.
@@ -32,6 +33,8 @@ The last argument is the running window in seconds, from 65 to 604800. Use 25920
 4. Set the test timer to 10 ms and exercise it for 180 seconds. Actual delivery depends on Windows timer resolution.
 
 Each timed trial uses a fresh process, a three-second warmup and five-second sampling. Batch counts include warmup. CPU is process CPU time as a fraction of one logical processor. A zero reading means no measurable increment. Private memory is committed private bytes. Resident memory is the working set and includes shared pages. The parent reports start, end and sampled peak values to the console. Peaks between samples can be missed.
+
+For normal operation, the probe compares each simulated batch with the first scheduled deadline or the previous delivery plus 60 seconds. It reports cumulative drift, maximum single delay and missed intervals. Each full interval of lateness counts as a miss. A pending final delivery has one second of grace at the measurement boundary. Early, missing or extra batches and interrupted trials fail the check. Small delays can accumulate across a long trial without a missed interval. The simulated unit test does not replace an uninterrupted 72-hour desktop trial.
 
 ## Initial v2.0.0 development baseline (00286a0)
 
