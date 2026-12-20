@@ -20,6 +20,8 @@
 
 Teams Always Green is a portable Windows tray app that periodically taps Scroll Lock during hands-off work. Teams controls its own presence status.
 
+**[Download the Windows x64 release](https://github.com/alexphillips-dev/Teams-Always-Green/releases/latest)** · [Installation and upgrades](https://github.com/alexphillips-dev/Teams-Always-Green/wiki/Installation-and-upgrades) · [Wiki](https://github.com/alexphillips-dev/Teams-Always-Green/wiki) · [Troubleshooting](https://github.com/alexphillips-dev/Teams-Always-Green/wiki/Troubleshooting) · [Release notes](RELEASE_NOTES.md)
+
 ## Purpose
 
 Teams Always Green is not designed for malicious use or to help anyone avoid work. It was created after experiencing a workplace where Microsoft Teams presence was treated as a proxy for productivity while working from home. Even when the work was getting done, an automatic `Away` status could lead to unnecessary questions or assumptions. This app is meant to reduce that kind of false signal by keeping presence steady during legitimate work, meetings, reading, calls, and other hands-off tasks.
@@ -42,7 +44,7 @@ Windows 10 version 1607 or later, or Windows 11, on x64. The native executable i
 ## Run
 
 1. If you already run v1.x, right-click its tray icon and choose **Exit**. Both versions share the single-instance check.
-2. Extract the Windows x64 package. Keep the license with any copy you redistribute.
+2. Download **Teams-Always-Green-v2.0.0-windows-x64.zip** from [v2.0.0](https://github.com/alexphillips-dev/Teams-Always-Green/releases/tag/v2.0.0) and extract it. The matching `.sha256` file is available for [verification](https://github.com/alexphillips-dev/Teams-Always-Green/wiki/Installation-and-upgrades). Keep the license with any copy you redistribute.
 3. Double-click **Teams Always Green.exe**. The app starts running in the notification area.
 
 The [Windows x64 workflow](https://github.com/alexphillips-dev/Teams-Always-Green/actions/workflows/native.yml) builds the portable package. For a development build, select a successful run on `dev` and download the **Teams-Always-Green-windows-x64** artifact. The source archive contains build inputs. See [Development](#development) to compile it locally.
