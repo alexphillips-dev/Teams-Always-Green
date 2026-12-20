@@ -29,7 +29,9 @@ Teams Always Green is not designed for malicious use or to help anyone avoid wor
 - Runs quietly from the Windows notification area.
 - Shows a green tray icon while running and a red tray icon while stopped.
 - Provides a right-click tray menu for status, next run, last run, Start/Stop, Run Once Now, Restart, and Exit.
-- Taps Scroll Lock every 60 seconds while running. The countdown refreshes once per second only while the tray menu is open.
+- Schedules a pair of Scroll Lock taps every 60 seconds while running. The countdown refreshes once per second only while the tray menu is open.
+- Skips a tap if Scroll Lock, Ctrl, Shift, Alt, or a Windows key is held down. The two taps are sent together to preserve the original Scroll Lock state.
+- Pauses during sleep, session lock, or disconnection. Once the session is available again, the app waits a full minute before the next automatic tap. A manual Stop stays in effect.
 - Keeps run times in memory and writes no application logs.
 - Sends no application telemetry.
 
@@ -62,10 +64,10 @@ Right-click the tray icon:
 
 - `Status`: shows whether the app is running or stopped.
 - `Next run`: shows the countdown until the next automatic tap.
-- `Last run`: shows the last tap time.
+- `Last run`: shows the last time Windows accepted the complete tap sequence. The app does not read Teams presence.
 - `Start` / `Stop`: enables or disables automatic tapping.
 - `Run Once Now`: performs one immediate tap.
-- `Restart`: relaunches the app.
+- `Restart`: starts a replacement and keeps the current app running if the replacement fails to initialize within 15 seconds.
 - `Exit`: closes the tray app.
 
 ## Install Notes
