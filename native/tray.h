@@ -31,6 +31,7 @@ struct Schedule {
     ULONGLONG due = 0;
     SYSTEMTIME last{};
 
+    const wchar_t* statusText() const { return running ? L"Running" : L"Stopped"; }
     bool paused() const { return sleeping || locked || disconnected; }
     bool active() const { return running && !paused(); }
     void reset(ULONGLONG now) { due = active() ? now + interval : 0; }

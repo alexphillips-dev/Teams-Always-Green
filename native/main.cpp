@@ -10,9 +10,13 @@
 #endif
 
 namespace {
-Icon statusIcon(COLORREF color) {
-    // Render the embedded 32-bit icon to a top-down BGRA surface, then add
-    // the same opaque white outline and status dot as the original tray.
+struct StatusIcons {
+    Icon running, stopped;
+};
+
+StatusIcons makeStatusIcons() {
+    // Render the base once. CreateIconIndirect copies the bitmaps, so the
+    // same BGRA surface and mask can be reused for the second color.
     constexpr int side = 32;
     Icon base(static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_TRAY),
                                            IMAGE_ICON, side, side, LR_DEFAULTCOLOR)));
@@ -37,15 +41,18 @@ Icon statusIcon(COLORREF color) {
     SelectObject(dc.get(), old);
     if (!drawn) return {};
     GdiFlush();
-    const DWORD dot = 0xff000000u | RGB(GetBValue(color), GetGValue(color), GetRValue(color));
-    for (int y = 18; y < side; ++y) {
-        for (int x = 18; x < side; ++x) {
-            const int d = (x - 24) * (x - 24) + (y - 24) * (y - 24);
-            if (d <= 42) static_cast<DWORD*>(pixels)[y * side + x] = d <= 20 ? dot : 0xffffffffu;
-        }
-    }
     ICONINFO icon{TRUE, 0, 0, mask.get(), image.get()};
-    return Icon(CreateIconIndirect(&icon));
+    auto make = [&](COLORREF color) {
+        const DWORD dot = 0xff000000u | RGB(GetBValue(color), GetGValue(color), GetRValue(color));
+        for (int y = 18; y < side; ++y) {
+            for (int x = 18; x < side; ++x) {
+                const int d = (x - 24) * (x - 24) + (y - 24) * (y - 24);
+                if (d <= 42) static_cast<DWORD*>(pixels)[y * side + x] = d <= 20 ? dot : 0xffffffffu;
+            }
+        }
+        return Icon(CreateIconIndirect(&icon));
+    };
+    return {make(green), make(red)};
 }
 
 std::optional<bool> sessionActive() {
@@ -172,7 +179,7 @@ class App {
     HWND window = nullptr;
     Schedule schedule;
     TrayMenu menu;
-    Icon running, stopped;
+    StatusIcons icons;
     Handoff child;
     UINT taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
     bool registered = false, checkSession = false, polling = false;
@@ -205,7 +212,7 @@ class App {
         data.uID = 1;
         data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
         data.uCallbackMessage = trayMessage;
-        data.hIcon = schedule.running ? running.get() : stopped.get();
+        data.hIcon = schedule.running ? icons.running.get() : icons.stopped.get();
 #ifdef TAG_TEST
         if (operation == NIM_ADD && startupFault == RestartFault::tray) return false;
         if (operation == NIM_ADD && shellFailures) {
@@ -214,8 +221,9 @@ class App {
         }
         wcscpy_s(data.szTip, L"Tray performance test");
 #else
-        wcscpy_s(data.szTip, schedule.checkKeyboard ? L"Teams Always Green - Stopped. Check Scroll Lock." :
-            schedule.running ? L"Teams Always Green - Running" : L"Teams Always Green - Stopped");
+        wcscpy_s(data.szTip, L"Teams Always Green - ");
+        wcscat_s(data.szTip, schedule.statusText());
+        if (schedule.checkKeyboard) wcscat_s(data.szTip, L". Check Scroll Lock.");
 #endif
         if (!Shell_NotifyIconW(operation, &data)) return false;
         if (operation == NIM_ADD) {
@@ -242,6 +250,10 @@ class App {
             // Never keep scheduling input without a way to control the app.
             PostMessageW(window, WM_CLOSE, 0, 0);
         }
+    }
+
+    void updateTray() {
+        if (!notify(NIM_MODIFY)) restoreTray();
     }
 
     bool syncSessionTimer() {
@@ -324,7 +336,7 @@ class App {
             cancelRestart();
             schedule.running = false;
             schedule.checkKeyboard = true;
-            if (!notify(NIM_MODIFY)) restoreTray();
+            updateTray();
         }
     }
 
@@ -338,7 +350,7 @@ class App {
             schedule.checkKeyboard = false;
             if (schedule.running && checkSession) refreshSession();
             reschedule();
-            if (!notify(NIM_MODIFY)) restoreTray();
+            updateTray();
             break;
         case RunOnce:
             runOnce();
@@ -604,12 +616,11 @@ public:
         }
         if (startupFault == RestartFault::delayed) Sleep(300);
 #endif
-        running = statusIcon(green);
-        stopped = statusIcon(red);
+        icons = makeStatusIcons();
 #ifdef TAG_TEST
-        if (startupFault == RestartFault::icon) running.reset();
+        if (startupFault == RestartFault::icon) icons.running.reset();
 #endif
-        if (!running || !stopped) return 1;
+        if (!icons.running || !icons.stopped) return 1;
         WNDCLASSW wc{};
         wc.hInstance = module;
         wc.lpfnWndProc = dispatch;

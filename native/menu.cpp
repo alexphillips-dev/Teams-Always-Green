@@ -1,10 +1,17 @@
 #include "tray.h"
 
+namespace {
+constexpr wchar_t statusPrefix[] = L"Status: ";
+}
+
 void TrayMenu::updateLabel(UINT id, const Schedule& state) {
     // Keep the painted text and MSAA name in the same fixed buffer.
     auto& text = labels[id];
     switch (id) {
-    case Status: wcscpy_s(text, state.running ? L"Status: Running" : L"Status: Stopped"); break;
+    case Status:
+        wcscpy_s(text, statusPrefix);
+        wcscat_s(text, state.statusText());
+        break;
     case Next:
         if (state.checkKeyboard) wcscpy_s(text, L"Check Scroll Lock");
         else if (!state.running) wcscpy_s(text, L"Next run: stopped");
@@ -152,14 +159,13 @@ void TrayMenu::draw(const DRAWITEMSTRUCT& item, const Schedule& state) const {
     area.left += scale(12);
     constexpr UINT flags = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX;
     if (item.itemID == Status) {
-        constexpr wchar_t prefix[] = L"Status: ";
         SIZE extent{};
-        GetTextExtentPoint32W(dc, prefix, ARRAYSIZE(prefix) - 1, &extent);
-        DrawTextW(dc, prefix, -1, &area, flags);
+        GetTextExtentPoint32W(dc, statusPrefix, ARRAYSIZE(statusPrefix) - 1, &extent);
+        DrawTextW(dc, statusPrefix, -1, &area, flags);
         area.left += extent.cx;
         SelectObject(dc, bold.get());
         if (!highContrast) SetTextColor(dc, state.running ? green : red);
-        DrawTextW(dc, state.running ? L"Running" : L"Stopped", -1, &area, flags);
+        DrawTextW(dc, state.statusText(), -1, &area, flags);
     } else {
         if (item.itemID <= Exit) DrawTextW(dc, labels[item.itemID], -1, &area, flags);
     }
