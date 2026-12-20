@@ -98,6 +98,10 @@ Teams Always Green\
   VERSION
 ```
 
+## Development
+
+The [Windows performance tests](https://github.com/alexphillips-dev/Teams-Always-Green/tree/dev/tests/performance) measure startup, CPU, memory, handles and graphics resources. They run separately from the app and simulate keyboard input without sending keystrokes. Use a Git checkout to run them.
+
 ## Uninstall
 
 1. Exit the app from the tray icon.

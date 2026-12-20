@@ -1,0 +1,2 @@
+# Keep the development harness out of portable git archives.
+/tests export-ignore
