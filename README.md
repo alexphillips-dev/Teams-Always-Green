@@ -32,7 +32,7 @@ Teams Always Green is not designed for malicious use or to help anyone avoid wor
 - If Windows accepts only part of a sequence, the app tries to finish the remaining events. If recovery fails, the app stops, disables Run Once Now and shows **Check Scroll Lock**. Check your keyboard state before selecting **Start**. Windows can block even a final key release.
 - Pauses on lock, disconnect or sleep. After the session resumes, the next automatic tap is a full minute away. Repeated unlock, reconnect and resume notifications leave the countdown alone. A manual Stop stays in effect.
 - If session notifications are unavailable, the running app retries registration and checks session state every five seconds. An unknown state pauses the schedule. Returning from a pause starts a fresh minute. Restoring notifications during uninterrupted use preserves the existing countdown.
-- Restores the tray icon after Explorer restarts. Only one instance runs per Windows session.
+- Restores the tray icon after Explorer restarts, including during an app restart. Manual and automatic taps wait until Windows confirms the icon is registered. Only one instance runs per Windows session.
 - Keeps the last successful run in memory. The app writes no logs, configuration files or history, sends no telemetry and makes no network requests.
 
 ## Requirements
@@ -58,7 +58,7 @@ Right-click the tray icon to open the menu.
 | Last run | Shows when Windows last accepted a complete tap sequence, including a successful recovery. The app cannot verify Teams presence. |
 | Start / Stop | Enables or disables automatic tapping. |
 | Run Once Now | Checks availability when session notifications are unavailable, then attempts one tap sequence if the session is active. Restarts the minute interval if running and leaves a stopped schedule stopped. |
-| Restart | Preserves Running or Stopped and clears Last Run on success. The original process waits up to 15 seconds for the replacement to take over. If you reopen the menu, the transfer waits for you to close it. On failure the original app retains or restores the tray and enables Restart again. |
+| Restart | Preserves Running or Stopped and clears Last Run on success. The original process waits up to 15 seconds for the replacement to take over. If you reopen the menu, the transfer waits for you to close it. On failure the original app restores the tray and keeps the next scheduled time. If that time has passed, the countdown starts at 60 seconds when the tray returns. |
 | Exit | Removes the icon and closes the app. |
 
 ## Install Notes

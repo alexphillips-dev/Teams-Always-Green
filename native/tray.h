@@ -111,7 +111,7 @@ enum Probe : WPARAM {
     InputFault, KeyboardWarning, SessionFault, SessionRetry, SessionFallback, TrayVisible,
     ShellFailures, RetryShell, RestartStage, SessionSample, FailCountdown, MenuFonts,
     Deadline, SessionPolling, CountdownActive, BeginTiming, EndTiming, TotalDrift,
-    MaxDelay, MissedRuns, TimingInterrupted
+    MaxDelay, MissedRuns, TimingInterrupted, HoldCommit, ExpireDeadline
 };
 enum class RestartFault { none, early, timer, tray, stalled, delayed, icon, lateStall };
 enum class InputFaultMode { none, partial, blocked, interrupted };

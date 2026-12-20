@@ -187,6 +187,7 @@ class App {
     unsigned shellRetries = 0;
 #ifdef TAG_TEST
     unsigned batches = 0, menuTicks = 0, restored = 0, nextDraws = 0, shellFailures = 0;
+    bool holdCommit = false;
     Cadence cadence;
     RestartFault startupFault = RestartFault::none;
     SessionMode sessionMode = SessionMode::normal;
@@ -240,20 +241,24 @@ class App {
 
     void restoreTray() {
         if (child.transferring) return;
+        visible = false;
         if (notify(NIM_ADD) || notify(NIM_MODIFY)) {
             if (shellRetries) KillTimer(window, shellTimer);
             shellRetries = 0;
+            if (initialized) reschedule(true);
 #ifdef TAG_TEST
             ++restored;
 #endif
-        } else if (++shellRetries > 15 || !SetTimer(window, shellTimer, 1000, nullptr)) {
-            // Never keep scheduling input without a way to control the app.
-            PostMessageW(window, WM_CLOSE, 0, 0);
+            return;
         }
+        if (!shellRetries && schedule.due) KillTimer(window, scheduleTimer);
+        if (!initialized) schedule.due = 0;
+        if (++shellRetries > 15 || !SetTimer(window, shellTimer, 1000, nullptr))
+            PostMessageW(window, WM_CLOSE, 0, 0);
     }
 
     void updateTray() {
-        if (!notify(NIM_MODIFY)) restoreTray();
+        if (!visible || !notify(NIM_MODIFY)) restoreTray();
     }
 
     bool syncSessionTimer() {
@@ -266,23 +271,27 @@ class App {
         return true;
     }
 
-    bool resetSchedule() {
+    bool resetSchedule(bool preserveDeadline = false) {
         if (!syncSessionTimer()) return false;
-        // SetTimer replaces the existing deadline when the ID is unchanged.
+        const auto now = GetTickCount64();
         if (schedule.due && !schedule.active()) KillTimer(window, scheduleTimer);
-        schedule.reset(GetTickCount64());
-        if (schedule.active()) {
+        // A suspended timer can still have a valid deadline. Never catch up
+        // on a missed run when the tray returns.
+        if (!preserveDeadline || !schedule.active() || schedule.due <= now) schedule.reset(now);
+        // Preflight the timer before handoff. After startup only the confirmed
+        // tray owner can arm it, including on session changes during recovery.
+        if (schedule.due && (!initialized || visible)) {
 #ifdef TAG_TEST
             if (startupFault == RestartFault::timer) return false;
 #endif
-            if (!SetTimer(window, scheduleTimer, schedule.interval, nullptr)) return false;
+            if (!SetTimer(window, scheduleTimer, static_cast<UINT>(schedule.due - now), nullptr)) return false;
         }
         menu.refresh(window, schedule, true);
         return true;
     }
 
-    void reschedule() {
-        if (resetSchedule()) return;
+    void reschedule(bool preserveDeadline = false) {
+        if (resetSchedule(preserveDeadline)) return;
         // A session transition while preparing can also fail to arm a timer.
         // Abort before acknowledging the transfer in that case.
         if (!initialized) DestroyWindow(window);
@@ -305,10 +314,7 @@ class App {
         const bool restore = child.transferring;
         child = {};
         menu.restartCancelled();
-        if (restore) {
-            restoreTray();
-            reschedule();
-        }
+        if (restore) restoreTray();
     }
 
     void runOnce() {
@@ -353,6 +359,7 @@ class App {
             updateTray();
             break;
         case RunOnce:
+            if (!visible) break;
             runOnce();
             reschedule();
             break;
@@ -370,6 +377,7 @@ class App {
         if (!initialized || (child.transferring && id != restartTimer)) return;
         switch (id) {
         case scheduleTimer: {
+            if (!visible) break; // KillTimer cannot remove an already queued tick.
             const auto now = GetTickCount64();
             if (schedule.ready(now)) {
 #ifdef TAG_TEST
@@ -397,6 +405,9 @@ class App {
             break;
         case restartTimer:
             if (!child.process) break;
+#ifdef TAG_TEST
+            if (child.transferring && holdCommit) break;
+#endif
             if (WaitForSingleObject(child.process.get(), 0) != WAIT_TIMEOUT ||
                 GetTickCount64() >= child.expires) {
                 cancelRestart();
@@ -520,11 +531,15 @@ class App {
         case TimingInterrupted: return cadence.interrupted;
         case TrayVisible: return visible;
         case ShellFailures:
-            notify(NIM_DELETE);
             shellFailures = static_cast<unsigned>(argument);
-            restoreTray();
+            if (initialized) {
+                notify(NIM_DELETE);
+                restoreTray();
+            }
             return 1;
         case RetryShell: timer(shellTimer); return 1;
+        case HoldCommit: holdCommit = argument != 0; return 1;
+        case ExpireDeadline: schedule.due = GetTickCount64(); return 1;
         case RestartStage: return child.transferring;
         case RestartPending: return child.process != nullptr;
         }
@@ -533,8 +548,9 @@ class App {
 #endif
 
     LRESULT message(UINT msg, WPARAM w, LPARAM l) {
-        if (taskbarCreated && msg == taskbarCreated && initialized) {
-            restoreTray();
+        if (taskbarCreated && msg == taskbarCreated) {
+            visible = false;
+            if (initialized) restoreTray();
             return 0;
         }
         switch (msg) {
@@ -583,7 +599,7 @@ class App {
             initialized = false;
             if (child.cancel) SetEvent(child.cancel.get());
             if (registered) WTSUnRegisterSessionNotification(window);
-            if (visible) notify(NIM_DELETE);
+            if (ownsTray) notify(NIM_DELETE);
             releaseTray();
             PostQuitMessage(0);
             return 0;
@@ -643,6 +659,8 @@ public:
             // Preparation can wait for the old menu to close. Count the first
             // full interval from commit, keeping the already validated timer.
             schedule.reset(GetTickCount64());
+            // Explorer may have discarded the icon during the second wait.
+            updateTray();
         } else if (!notify(NIM_ADD)) {
             restoreTray();
         }

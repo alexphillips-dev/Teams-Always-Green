@@ -11,7 +11,8 @@ Teams Always Green now runs as a portable native Windows x64 tray app. The ZIP i
 ## Changes
 
 - The app pauses during lock, disconnect and sleep. Returning to an available session starts a fresh minute. Duplicate Windows notifications preserve the countdown.
-- Restart preserves a manual Stop. If the replacement fails to initialize, the original app keeps or restores the tray.
+- Restart preserves a manual Stop. If the replacement fails, the original app keeps its next scheduled time or starts a fresh minute if that time has passed.
+- If Explorer restarts during the transfer, taps wait for Windows to confirm the tray icon is registered again.
 - The tray menu exposes readable names to accessibility tools and releases its fonts and brush when closed.
 - If Windows accepts only part of a Scroll Lock sequence and recovery fails, the app stops. Check the keyboard state before choosing **Start**.
 

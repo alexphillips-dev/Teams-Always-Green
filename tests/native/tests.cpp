@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <vector>
 #include <psapi.h>
+#include <shellapi.h>
 
 namespace {
 void check(bool ok, const char* message) {
@@ -70,7 +71,17 @@ struct Tray {
         finishRestart(expectedRunning);
     }
 
-    void finishRestart(bool expectedRunning) {
+    HWND replacementWindow() const {
+        HWND next = nullptr;
+        until([&] {
+            next = FindWindowW(windowClass, nullptr);
+            if (next == window) next = FindWindowExW(nullptr, window, windowClass, nullptr);
+            return next != nullptr;
+        }, "replacement window missing");
+        return next;
+    }
+
+    void attachReplacement() {
         wait();
         const auto previous = pid;
         window = FindWindowW(windowClass, nullptr);
@@ -78,6 +89,10 @@ struct Tray {
         process.reset(OpenProcess(SYNCHRONIZE | PROCESS_QUERY_INFORMATION, FALSE, pid));
         check(process != nullptr, "cannot observe replacement");
         attach();
+    }
+
+    void finishRestart(bool expectedRunning) {
+        attachReplacement();
         check(!query(HasLast) && query(TrayVisible) && (query(IsRunning) != 0) == expectedRunning,
               "replacement lost state or tray");
         check(query(Remaining) == (expectedRunning ? 60 : 0), "replacement schedule");
@@ -300,12 +315,7 @@ void restartWithMenu(Tray& app) {
     app.query(Action, Restart);
     openMenu(app);
     check(disabled(app.window, 8), "Restart enabled while pending");
-    HWND prepared = nullptr;
-    until([&] {
-        prepared = FindWindowW(windowClass, nullptr);
-        if (prepared == app.window) prepared = FindWindowExW(nullptr, app.window, windowClass, nullptr);
-        return prepared != nullptr;
-    }, "replacement window missing");
+    const HWND prepared = app.replacementWindow();
     DWORD_PTR response = 0;
     check(SendMessageTimeoutW(prepared, WM_NULL, 0, 0, SMTO_BLOCK, 1000, &response) != 0,
           "replacement unresponsive while menu open");
@@ -315,6 +325,41 @@ void restartWithMenu(Tray& app) {
     closeMenu(app);
     app.finishRestart(true);
     puts("PASS responsive replacement during open menu, handoff after close");
+}
+
+void restartDuringShellLoss(Tray& app, bool delayed) {
+    app.query(HoldCommit, 1);
+    app.query(Action, Restart);
+    until([&] { return app.query(RestartStage); }, "tray transfer did not start");
+    Tray next;
+    next.window = app.replacementWindow();
+    until([&] { return next.query(TrayVisible); }, "replacement never registered");
+    check(!next.query(IsReady), "replacement committed too soon");
+
+    // Remove only the probe's icon. Check Explorer directly so a stale
+    // internal flag cannot make this test pass.
+    NOTIFYICONDATAW icon{sizeof(icon)};
+    icon.hWnd = next.window;
+    icon.uID = 1;
+    check(Shell_NotifyIconW(NIM_DELETE, &icon) && !Shell_NotifyIconW(NIM_MODIFY, &icon),
+          "could not simulate lost tray registration");
+    const auto created = RegisterWindowMessageW(L"TaskbarCreated");
+    SendMessageW(next.window, created, 0, 0);
+    SendMessageW(app.window, created, 0, 0);
+    check(!next.query(TrayVisible) && !app.query(TrayVisible), "lost icon still marked visible");
+    if (delayed) next.query(ShellFailures, 1);
+    app.query(HoldCommit, 0);
+    app.attachReplacement();
+    check(app.window == icon.hWnd, "wrong tray owner");
+    if (delayed) {
+        app.query(Action, RunOnce);
+        SendMessageW(app.window, WM_TIMER, scheduleTimer, 0);
+        check(!app.query(TrayVisible) && !app.query(Deadline) && !app.query(Batches),
+              "unconfirmed replacement scheduled input");
+        app.query(RetryShell);
+    }
+    check(app.query(TrayVisible) && Shell_NotifyIconW(NIM_MODIFY, &icon) &&
+          app.query(Remaining) == 60 && !app.query(Batches), "replacement tray recovery failed");
 }
 
 void integrationTests(const wchar_t* path) {
@@ -371,12 +416,19 @@ void integrationTests(const wchar_t* path) {
     SendMessageW(app.window, RegisterWindowMessageW(L"TaskbarCreated"), 0, 0);
     check(app.query(ShellRestored) > 0, "taskbar recovery");
     const auto batches = app.query(Batches);
+    const auto beforeLoss = app.query(Deadline);
     app.query(ShellFailures, 2);
     app.query(Action, RunOnce);
-    check(!app.query(TrayVisible) && app.query(Batches) == batches, "input without a tray");
+    check(!app.query(TrayVisible) && app.query(Batches) == batches && app.query(Deadline) == beforeLoss,
+          "manual run changed schedule without a tray");
+    app.query(ExpireDeadline);
+    const auto expired = app.query(Deadline);
+    SendMessageW(app.window, WM_TIMER, scheduleTimer, 0);
+    check(app.query(Deadline) == expired && app.query(Batches) == batches, "stale timer ran without a tray");
     app.query(RetryShell);
     check(!app.query(TrayVisible), "tray retry ended too soon");
     until([&] { return app.query(TrayVisible); }, "tray registration retry failed");
+    check(app.query(Remaining) == 60 && app.query(Batches) == batches, "tray recovery replayed a tap");
     puts("PASS delayed tray registration and shell recovery");
 
     app.query(SessionFault, static_cast<LPARAM>(SessionMode::locked));
@@ -419,6 +471,7 @@ void integrationTests(const wchar_t* path) {
 
     for (auto failure : {RestartFault::early, RestartFault::timer, RestartFault::tray,
                          RestartFault::icon, RestartFault::stalled, RestartFault::lateStall}) {
+        const auto original = app.query(Deadline);
         app.query(FailRestart, static_cast<LPARAM>(failure));
         app.query(Action, Restart);
         check(app.query(RestartPending), "restart fault was not exercised");
@@ -439,18 +492,43 @@ void integrationTests(const wchar_t* path) {
         until([&] { return !app.query(RestartPending) && app.query(TrayVisible); },
               "failed restart did not restore the tray");
         check(app.query(TrayVisible) && app.query(IsRunning) && app.query(HasLast) &&
-              app.query(Remaining), "failed replacement lost original");
+              app.query(Deadline) == original && original, "failed replacement changed the schedule");
     }
+    auto stallTransfer = [&] {
+        app.query(FailRestart, static_cast<LPARAM>(RestartFault::lateStall));
+        app.query(Action, Restart);
+        until([&] { return app.query(RestartStage); }, "late failure did not enter transfer");
+    };
+    const auto beforeRollback = app.query(Batches);
+    stallTransfer();
+    app.query(ExpireDeadline);
+    until([&] { return app.query(TrayVisible); }, "expired rollback lost tray");
+    check(app.query(Remaining) == 60 && app.query(Batches) == beforeRollback,
+          "expired deadline replayed or not renewed");
+    stallTransfer();
+    session(WTS_SESSION_LOCK);
+    until([&] { return app.query(TrayVisible); }, "locked rollback lost tray");
+    check(!app.query(Deadline) && app.query(IsPaused), "rollback ignored session lock");
+    session(WTS_SESSION_UNLOCK);
+    check(app.query(Remaining) == 60, "unlock after rollback lost fresh minute");
+    puts("PASS rollback preserves future deadlines, renews expired deadlines and honors lock");
     app.query(FailRestart, static_cast<LPARAM>(RestartFault::delayed));
     app.query(Action, Restart);
     app.query(Action, Toggle);
     check(!app.query(RestartPending) && !app.query(IsRunning), "Stop during restart was ignored");
     Sleep(500);
     check(app.query(TrayVisible) && !app.query(IsRunning), "cancelled child took over");
+    app.query(FailRestart, static_cast<LPARAM>(RestartFault::tray));
+    app.query(Action, Restart);
+    until([&] { return !app.query(RestartPending) && app.query(TrayVisible); }, "stopped rollback lost tray");
+    check(!app.query(IsRunning) && !app.query(Deadline), "rollback lost manual stop");
     app.restart(false, RestartFault::delayed);
     app.query(Action, Toggle);
     restartWithMenu(app);
     puts("PASS early, icon, timer, tray and timeout rollback, stopped and running restart");
+    restartDuringShellLoss(app, false);
+    restartDuringShellLoss(app, true);
+    puts("PASS Explorer icon loss during transfer, immediate and delayed re-registration");
 
     app.query(InputFault, static_cast<LPARAM>(InputFaultMode::blocked));
     app.query(Action, RunOnce);
