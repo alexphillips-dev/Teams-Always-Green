@@ -66,6 +66,10 @@ struct Tray {
         query(Action, Restart);
         if (fault == RestartFault::delayed)
             check(query(TrayVisible) && query(RestartPending), "original tray lost during preparation");
+        finishRestart(expectedRunning);
+    }
+
+    void finishRestart(bool expectedRunning) {
         wait();
         const auto previous = pid;
         window = FindWindowW(windowClass, nullptr);
@@ -168,18 +172,30 @@ HWND findPopup(HWND owner) {
     return popup;
 }
 
-std::wstring accessibleName(HWND owner, long index) {
+auto accessibleMenu(HWND owner) {
     auto popup = findPopup(owner);
     if (!popup) throw "missing popup";
     IAccessible* menu = nullptr;
     check(SUCCEEDED(AccessibleObjectFromWindow(popup, static_cast<DWORD>(OBJID_CLIENT), IID_PPV_ARGS(&menu))) && menu,
           "no accessible menu");
+    return std::unique_ptr<IAccessible, decltype([](IAccessible* p) { p->Release(); })>(menu);
+}
+
+bool disabled(HWND owner, long index) {
+    VARIANT id{}, state{};
+    id.vt = VT_I4;
+    id.lVal = index;
+    check(SUCCEEDED(accessibleMenu(owner)->get_accState(id, &state)) && state.vt == VT_I4,
+          "no accessible menu state");
+    return (state.lVal & STATE_SYSTEM_UNAVAILABLE) != 0;
+}
+
+std::wstring accessibleName(HWND owner, long index) {
     VARIANT id{};
     id.vt = VT_I4;
     id.lVal = index;
     BSTR value = nullptr;
-    const auto result = menu->get_accName(id, &value);
-    menu->Release();
+    const auto result = accessibleMenu(owner)->get_accName(id, &value);
     std::wstring text(value ? value : L"");
     SysFreeString(value);
     if (FAILED(result) || text.empty()) {
@@ -193,10 +209,12 @@ void openMenu(const Tray& app) {
     const auto draws = app.query(NextDraws);
     PostMessageW(app.window, probeMessage, OpenMenu, 0);
     until([&] { return app.query(MenuOpen) && app.query(NextDraws) > draws; }, "menu did not render");
+    check(app.query(MenuFonts) != 0, "missing menu fonts");
 }
 void closeMenu(const Tray& app) {
     app.query(CloseMenu);
     until([&] { return !app.query(MenuOpen); }, "menu did not close");
+    check(!app.query(MenuFonts) && !app.query(CountdownActive), "closed menu kept fonts or timer");
 }
 
 void menuTests(const Tray& app) {
@@ -215,6 +233,24 @@ void menuTests(const Tray& app) {
     auto ticks = app.query(MenuTicks);
     Sleep(1100);
     check(ticks == app.query(MenuTicks), "countdown active with menu closed");
+    const auto due = app.query(Deadline);
+    app.query(FailCountdown, 1);
+    openMenu(app);
+    check(!app.query(CountdownActive) && accessibleName(app.window, 2) == L"Next run: scheduled" &&
+          app.query(Deadline) == due, "failed countdown lied or changed the schedule");
+    closeMenu(app);
+    app.query(FailCountdown, 0);
+    openMenu(app);
+    check(app.query(CountdownActive) && app.query(Deadline) == due, "countdown did not recover");
+    app.query(FailCountdown, 1);
+    SendMessageW(app.window, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, 0);
+    check(!app.query(CountdownActive), "countdown active during lock");
+    SendMessageW(app.window, WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK, 0);
+    check(!app.query(CountdownActive) && accessibleName(app.window, 2) == L"Next run: scheduled" &&
+          app.query(Remaining) == 60, "countdown failure during unlock");
+    closeMenu(app);
+    app.query(FailCountdown, 0);
+    puts("PASS countdown failure at open and unlock, recovery and unchanged deadline");
     app.query(Action, Toggle);
     openMenu(app);
     check(accessibleName(app.window, 1) == L"Status: Stopped" &&
@@ -231,7 +267,29 @@ void menuTests(const Tray& app) {
         closeMenu(app);
     }
     check(before && resources() <= before + 4, "menu object growth");
-    puts("PASS MSAA names, countdown, stopped labels and 40 menu cycles");
+    puts("PASS MSAA names, countdown, stopped labels and font cleanup over 40 menu cycles");
+}
+
+void restartWithMenu(Tray& app) {
+    app.query(FailRestart, static_cast<LPARAM>(RestartFault::delayed));
+    app.query(Action, Restart);
+    openMenu(app);
+    check(disabled(app.window, 8), "Restart enabled while pending");
+    HWND prepared = nullptr;
+    until([&] {
+        prepared = FindWindowW(windowClass, nullptr);
+        if (prepared == app.window) prepared = FindWindowExW(nullptr, app.window, windowClass, nullptr);
+        return prepared != nullptr;
+    }, "replacement window missing");
+    DWORD_PTR response = 0;
+    check(SendMessageTimeoutW(prepared, WM_NULL, 0, 0, SMTO_BLOCK, 1000, &response) != 0,
+          "replacement unresponsive while menu open");
+    check(SendMessageTimeoutW(prepared, probeMessage, IsReady, 0, SMTO_BLOCK, 1000, &response) &&
+          !response && app.query(RestartPending) && app.query(TrayVisible),
+          "child took over before the popup closed");
+    closeMenu(app);
+    app.finishRestart(true);
+    puts("PASS responsive replacement during open menu, handoff after close");
 }
 
 void integrationTests(const wchar_t* path) {
@@ -286,23 +344,44 @@ void integrationTests(const wchar_t* path) {
     until([&] { return !app.query(IsPaused); }, "session retry timer did not fire", 7500);
     check(app.query(Remaining) == 60 && app.query(Batches) == batches,
           "unlock did not start a fresh interval");
+    const auto due = app.query(Deadline);
+    check(app.query(SessionPolling) != 0, "missing session retry");
+    app.query(SessionSample, static_cast<LPARAM>(SessionMode::normal));
+    until([&] { return !app.query(SessionFallback); }, "automatic registration recovery", 7500);
+    check(!app.query(SessionPolling) && app.query(Deadline) == due && app.query(Batches) == batches,
+          "registration reset an uninterrupted deadline");
+    app.query(SessionFault, static_cast<LPARAM>(SessionMode::unlocked));
     app.query(SessionRetry, static_cast<LPARAM>(SessionMode::unknown));
     check(app.query(IsPaused) && !app.query(Remaining), "unknown session allowed input");
     app.query(SessionRetry, static_cast<LPARAM>(SessionMode::normal));
     check(!app.query(SessionFallback) && app.query(Remaining) == 60, "registration not recovered");
     app.query(Action, Toggle);
     app.query(SessionFault, static_cast<LPARAM>(SessionMode::locked));
+    check(!app.query(SessionPolling), "session polling while stopped");
+    app.query(Action, RunOnce);
+    check(app.query(Batches) == batches, "manual input while locked");
+    app.query(SessionSample, static_cast<LPARAM>(SessionMode::unlocked));
+    app.query(Action, RunOnce);
+    check(app.query(Batches) == batches + 1 && !app.query(IsRunning) && !app.query(SessionPolling) &&
+          !app.query(Remaining), "first manual run after unlock failed or started the schedule");
     app.query(SessionRetry, static_cast<LPARAM>(SessionMode::normal));
     check(!app.query(IsRunning) && !app.query(Remaining), "manual stop lost during fallback");
     app.query(Action, Toggle);
     check(app.query(Remaining) == 60 && !app.query(SessionFallback), "registration on start");
-    puts("PASS session fallback, unknown state, unlock delay, retry and manual stop");
+    puts("PASS session recovery preserves deadline, first manual run after unlock, stopped polling");
 
     for (auto failure : {RestartFault::early, RestartFault::timer, RestartFault::tray,
                          RestartFault::icon, RestartFault::stalled, RestartFault::lateStall}) {
         app.query(FailRestart, static_cast<LPARAM>(failure));
         app.query(Action, Restart);
         check(app.query(RestartPending), "restart fault was not exercised");
+        if (failure == RestartFault::stalled) {
+            openMenu(app);
+            check(disabled(app.window, 8), "Restart enabled while replacement stalled");
+            until([&] { return !app.query(RestartPending); }, "timeout ignored during popup");
+            check(!disabled(app.window, 8), "Restart stayed disabled after cancellation");
+            closeMenu(app);
+        }
         if (failure == RestartFault::lateStall) {
             until([&] { return app.query(RestartStage); }, "handoff never entered transfer");
             check(!app.query(TrayVisible), "original icon still registered during transfer");
@@ -323,7 +402,7 @@ void integrationTests(const wchar_t* path) {
     check(app.query(TrayVisible) && !app.query(IsRunning), "cancelled child took over");
     app.restart(false, RestartFault::delayed);
     app.query(Action, Toggle);
-    app.restart(true);
+    restartWithMenu(app);
     puts("PASS early, icon, timer, tray and timeout rollback, stopped and running restart");
 
     app.query(InputFault, static_cast<LPARAM>(InputFaultMode::blocked));

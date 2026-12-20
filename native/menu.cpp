@@ -1,33 +1,66 @@
 #include "tray.h"
 
-std::wstring TrayMenu::label(UINT id, const Schedule& state) const {
+void TrayMenu::updateLabel(UINT id, const Schedule& state) {
+    // Keep the painted text and MSAA name in the same fixed buffer.
+    auto& text = labels[id];
     switch (id) {
-    case Status: return state.running ? L"Status: Running" : L"Status: Stopped";
+    case Status: wcscpy_s(text, state.running ? L"Status: Running" : L"Status: Stopped"); break;
     case Next:
-        if (state.checkKeyboard) return L"Check Scroll Lock";
-        if (!state.running) return L"Next run: stopped";
-        if (state.paused()) return L"Next run: paused";
-        if (const auto n = state.seconds(GetTickCount64()))
-            return L"Next run: " + std::to_wstring(n) + L"s";
-        return L"Next run: now";
+        if (state.checkKeyboard) wcscpy_s(text, L"Check Scroll Lock");
+        else if (!state.running) wcscpy_s(text, L"Next run: stopped");
+        else if (state.paused()) wcscpy_s(text, L"Next run: paused");
+        else if (!counting) wcscpy_s(text, L"Next run: scheduled");
+        else if (const auto n = state.seconds(GetTickCount64())) {
+            wchar_t digits[11]{};
+            _ultow_s(n, digits, 10);
+            wcscpy_s(text, L"Next run: ");
+            wcscat_s(text, digits);
+            wcscat_s(text, L"s");
+        } else wcscpy_s(text, L"Next run: now");
+        break;
     case Last: {
-        if (!state.last.wYear) return L"Last run: never";
         wchar_t time[64]{};
-        GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, 0, &state.last, L"h:mm:ss tt", time, 64);
-        return std::wstring(L"Last run: ") + time;
+        if (state.last.wYear && GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, 0, &state.last,
+                                               L"h:mm:ss tt", time, ARRAYSIZE(time))) {
+            wcscpy_s(text, L"Last run: ");
+            wcscat_s(text, time);
+        } else wcscpy_s(text, state.last.wYear ? L"Last run: unavailable" : L"Last run: never");
+        break;
     }
-    case Toggle: return state.running ? L"Stop" : L"Start";
-    case RunOnce: return L"Run Once Now";
-    case Restart: return L"Restart";
-    case Exit: return L"Exit";
-    default: return {};
+    case Toggle: wcscpy_s(text, state.running ? L"Stop" : L"Start"); break;
+    case RunOnce: wcscpy_s(text, L"Run Once Now"); break;
+    case Restart: wcscpy_s(text, L"Restart"); break;
+    case Exit: wcscpy_s(text, L"Exit"); break;
+    default: return;
+    }
+    names[id] = {MSAA_MENU_SIG, static_cast<DWORD>(wcslen(text)), text};
+}
+
+void TrayMenu::countdown(HWND owner, bool active) {
+    if (counting == active) return;
+    if (active) {
+#ifdef TAG_TEST
+        if (failCountdown) return;
+#endif
+        counting = SetTimer(owner, countdownTimer, 1000, nullptr) != 0;
+    } else {
+        KillTimer(owner, countdownTimer);
+        counting = false;
     }
 }
 
-void TrayMenu::updateLabel(UINT id, const Schedule& state) {
-    auto& text = labels[id];
-    wcscpy_s(text.data(), text.size(), label(id, state).c_str());
-    names[id] = {MSAA_MENU_SIG, static_cast<DWORD>(wcslen(text.data())), text.data()};
+void TrayMenu::close(HWND owner) {
+    countdown(owner, false);
+    popup = nullptr;
+    menu.reset();
+    font.reset();
+    bold.reset();
+}
+
+void TrayMenu::restartCancelled() {
+    if (!menu) return;
+    EnableMenuItem(menu.get(), Restart, MF_BYCOMMAND | MF_ENABLED);
+    if (popup) InvalidateRect(popup, nullptr, FALSE);
 }
 
 UINT TrayMenu::show(HWND owner, POINT at, const Schedule& state, bool restarting) {
@@ -49,16 +82,17 @@ UINT TrayMenu::show(HWND owner, POINT at, const Schedule& state, bool restarting
     font.reset(CreateFontIndirectW(&metrics.lfMenuFont));
     metrics.lfMenuFont.lfWeight = FW_BOLD;
     bold.reset(CreateFontIndirectW(&metrics.lfMenuFont));
-    background.reset(CreateSolidBrush(dark ? RGB(32,32,32) : GetSysColor(COLOR_MENU)));
+    Owned<HBRUSH, DeleteObject> background(CreateSolidBrush(dark ? RGB(32,32,32) : GetSysColor(COLOR_MENU)));
     menu.reset(CreatePopupMenu());
     if (!menu || !font || !bold || !background) {
-        menu.reset();
+        close(owner);
         return 0;
     }
     MENUINFO info{sizeof(info)};
     info.fMask = MIM_BACKGROUND;
     info.hbrBack = background.get();
     SetMenuInfo(menu.get(), &info);
+    countdown(owner, state.active());
     for (auto id : {Status, Next, Last, Toggle, RunOnce, Restart, Exit}) {
         updateLabel(id, state);
         const bool disabled = id <= Last || (id == Restart && restarting) ||
@@ -66,23 +100,21 @@ UINT TrayMenu::show(HWND owner, POINT at, const Schedule& state, bool restarting
         if (((id == Toggle || id == Restart) && !AppendMenuW(menu.get(), MF_SEPARATOR, 0, nullptr)) ||
             !AppendMenuW(menu.get(), MF_OWNERDRAW | (disabled ? MF_GRAYED : 0), id,
                          reinterpret_cast<LPCWSTR>(&names[id]))) {
-            menu.reset();
+            close(owner);
             return 0;
         }
     }
     SetForegroundWindow(owner);
-    if (state.active()) SetTimer(owner, countdownTimer, 1000, nullptr);
     const UINT cmd = TrackPopupMenuEx(menu.get(), TPM_RETURNCMD | TPM_RIGHTBUTTON |
         TPM_NONOTIFY | TPM_LEFTALIGN, at.x, at.y, owner, nullptr);
-    KillTimer(owner, countdownTimer);
-    popup = nullptr;
-    menu.reset();
+    close(owner);
     PostMessageW(owner, WM_NULL, 0, 0);
     return cmd;
 }
 
 void TrayMenu::refresh(HWND owner, const Schedule& state, bool all) {
     if (!menu) return;
+    if (all) countdown(owner, state.active());
     updateLabel(Next, state);
     if (all) {
         for (auto id : {Status, Last, Toggle}) updateLabel(id, state);
@@ -129,7 +161,7 @@ void TrayMenu::draw(const DRAWITEMSTRUCT& item, const Schedule& state) const {
         if (!highContrast) SetTextColor(dc, state.running ? green : red);
         DrawTextW(dc, state.running ? L"Running" : L"Stopped", -1, &area, flags);
     } else {
-        if (item.itemID <= Exit) DrawTextW(dc, labels[item.itemID].data(), -1, &area, flags);
+        if (item.itemID <= Exit) DrawTextW(dc, labels[item.itemID], -1, &area, flags);
     }
     RestoreDC(dc, saved);
 }

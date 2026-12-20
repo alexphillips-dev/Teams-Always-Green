@@ -75,18 +75,24 @@ TapResult tap(IsDown down, Send send) {
 class TrayMenu {
     // MSAA reads these pointers while the popup is open, including on repaint.
     std::array<MSAAMENUINFO, Exit + 1> names{};
-    std::array<std::array<wchar_t, 128>, Exit + 1> labels{};
+    wchar_t labels[Exit + 1][128]{};
     Owned<HMENU, DestroyMenu> menu;
     Owned<HFONT, DeleteObject> font, bold;
-    Owned<HBRUSH, DeleteObject> background;
     HWND popup = nullptr;
     UINT dpi = 96;
-    bool dark = false, highContrast = false;
+    bool dark = false, highContrast = false, counting = false;
+    void countdown(HWND owner, bool active);
+    void close(HWND owner);
     int scale(int pixels) const { return MulDiv(pixels, dpi, 96); }
-    std::wstring label(UINT id, const Schedule& state) const;
     void updateLabel(UINT id, const Schedule& state);
 public:
+#ifdef TAG_TEST
+    bool failCountdown = false;
+    bool hasFonts() const { return font || bold; }
+#endif
     bool open() const { return menu != nullptr; }
+    bool ticking() const { return counting; }
+    void restartCancelled();
     UINT show(HWND owner, POINT at, const Schedule& state, bool restarting);
     void onIdle(HWND window) { popup = window; }
     void refresh(HWND owner, const Schedule& state, bool all = false);
@@ -102,7 +108,8 @@ enum Probe : WPARAM {
     IsRunning, IsPaused, Batches, Remaining, HasLast, Accelerate, Action, OpenMenu,
     MenuOpen, MenuTicks, ShellRestored, FailRestart, RestartPending, IsReady, NextDraws, CloseMenu,
     InputFault, KeyboardWarning, SessionFault, SessionRetry, SessionFallback, TrayVisible,
-    ShellFailures, RetryShell, RestartStage, SessionSample
+    ShellFailures, RetryShell, RestartStage, SessionSample, FailCountdown, MenuFonts,
+    Deadline, SessionPolling, CountdownActive
 };
 enum class RestartFault { none, early, timer, tray, stalled, delayed, icon, lateStall };
 enum class InputFaultMode { none, partial, blocked, interrupted };

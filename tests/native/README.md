@@ -9,8 +9,9 @@ ctest --test-dir build/native -C Release --output-on-failure
 ```
 
 - **unit** checks deadlines, held modifiers and both initial Scroll Lock states. It simulates each accepted prefix, blocked and transient recovery and a final key release. It also runs in GitHub Actions.
-- **desktop** needs an unlocked interactive Windows session with Explorer running. It checks Microsoft Active Accessibility names, countdown refresh, 40 open/close cycles, duplicate startup, manual Stop, Run Once, keyboard recovery, session registration failures, unlock delay and delayed tray registration.
-- Restart checks cover early failure, missing icon, timer failure, tray failure, timeout before and after tray transfer, cancellation by Stop and successful replacement in both running states. The probe uses shortened timeouts for failure tests.
+- **desktop** needs an unlocked interactive Windows session with Explorer running. It checks Microsoft Active Accessibility names and command states, countdown refresh and timer failure, font and timer cleanup over 40 menu cycles, duplicate startup, manual Stop, Run Once, keyboard recovery and delayed tray registration.
+- Session tests use the five-second retry timer to verify a fresh minute after unlock and an unchanged deadline after notification registration recovers without a pause. They check that a stopped app stops polling and honors the first manual request after unlock.
+- Restart checks cover early failure, missing icon, timer failure, tray failure, timeout before and after tray transfer, cancellation by Stop and successful replacement in both running states. With a popup open, the tests check that the replacement answers Windows messages before taking ownership and that a timeout re-enables Restart in that same popup. The probe uses shortened timeouts for failure tests.
 
 The probe uses a different window class and single-instance name. Its keyboard path counts simulated batches. Only the probe includes test commands. The shipping app contains no test switch, measurement code, logging or network reporting.
 

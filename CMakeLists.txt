@@ -9,6 +9,8 @@ endif()
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# Use MSVC's size preset, including its default inlining policy.
+string(REPLACE "/O2 /Ob2" "/O1" CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
 add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
 add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/W4;/permissive-;/utf-8;/EHsc>")
 configure_file(native/app.rc.in app.rc @ONLY)
@@ -17,6 +19,8 @@ function(tray_target target)
   add_executable(${target} WIN32 native/main.cpp native/menu.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/app.rc" native/app.manifest)
   target_include_directories(${target} PRIVATE native)
+  target_compile_options(${target} PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:/GL>")
+  target_link_options(${target} PRIVATE "$<$<CONFIG:Release>:/LTCG;/OPT:REF;/OPT:ICF>")
   target_link_libraries(${target} PRIVATE shell32 user32 gdi32 advapi32 wtsapi32)
 endfunction()
 

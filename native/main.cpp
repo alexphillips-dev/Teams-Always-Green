@@ -4,6 +4,7 @@
 #include <windowsx.h>
 #include <wtsapi32.h>
 #include <optional>
+#include <string_view>
 
 namespace {
 Icon statusIcon(COLORREF color) {
@@ -68,8 +69,10 @@ struct Handoff {
     RestartFault fault = RestartFault::none;
 #endif
 
-    bool events(const std::wstring& token, bool create) {
-        const auto name = std::wstring(instanceName) + L"-" + token;
+    bool events(std::wstring_view token, bool create) {
+        std::wstring name(instanceName);
+        name += L'-';
+        name += token;
         auto get = [create](const std::wstring& key) -> Handle {
             if (!create) return Handle(OpenEventW(SYNCHRONIZE | EVENT_MODIFY_STATE, FALSE, key.c_str()));
             Handle result(CreateEventW(nullptr, FALSE, FALSE, key.c_str()));
@@ -82,27 +85,45 @@ struct Handoff {
         return ready && go && cancel;
     }
 
-    bool join(const std::wstring& command) {
-        constexpr wchar_t prefix[] = L"--restart ";
+    bool join(std::wstring_view command) {
+        constexpr std::wstring_view prefix = L"--restart ";
         if (!command.starts_with(prefix)) return false;
-        const auto delimiter = command.find(L' ', ARRAYSIZE(prefix) - 1);
-        if (delimiter == std::wstring::npos) return false;
-        const auto token = command.substr(ARRAYSIZE(prefix) - 1, delimiter - (ARRAYSIZE(prefix) - 1));
+        command.remove_prefix(prefix.size());
+        const auto delimiter = command.find(L' ');
+        if (delimiter == std::wstring_view::npos) return false;
+        const auto token = command.substr(0, delimiter);
         auto state = command.substr(delimiter + 1);
 #ifdef TAG_TEST
         if (state.size() < 3 || state[1] != L' ') return false;
         fault = static_cast<RestartFault>(state[0] - L'0');
-        state.erase(0, 2);
+        state.remove_prefix(2);
 #endif
         checkKeyboard = state == L"check";
         stopped = checkKeyboard || state == L"stopped";
         return (stopped || state == L"running") && !token.empty() && token.size() <= 40 &&
-               token.find_first_not_of(L"0123456789-") == std::wstring::npos && events(token, false);
+               token.find_first_not_of(L"0123456789-") == std::wstring_view::npos && events(token, false);
     }
 
-    bool confirm() const {
+    bool confirm(HWND window) const {
         HANDLE signals[] = {cancel.get(), go.get()};
-        return SetEvent(ready.get()) && WaitForMultipleObjects(2, signals, FALSE, 20000) == WAIT_OBJECT_0 + 1;
+        if (!SetEvent(ready.get())) return false;
+        const auto end = GetTickCount64() + 20000;
+        // The original tray may be waiting for a popup to close. Keep this
+        // window responsive, with input and timers gated until commit.
+        while (IsWindow(window)) {
+            const auto now = GetTickCount64();
+            if (now >= end) return false;
+            const auto result = MsgWaitForMultipleObjectsEx(2, signals, static_cast<DWORD>(end - now),
+                                                           QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            if (result == WAIT_OBJECT_0 + 1) return true;
+            if (result != WAIT_OBJECT_0 + 2) return false;
+            MSG msg{};
+            if (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                if (msg.message == WM_QUIT) return false;
+                DispatchMessageW(&msg);
+            }
+        }
+        return false;
     }
 
     bool launch(const Schedule& schedule) {
@@ -110,9 +131,19 @@ struct Handoff {
         const auto length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
         if (!length || length == path.size()) return false;
         path.resize(length);
-        const auto token = std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64());
+        wchar_t token[40]{}, ticks[21]{};
+        _ultow_s(GetCurrentProcessId(), token, 10);
+        _ui64tow_s(GetTickCount64(), ticks, ARRAYSIZE(ticks), 10);
+        wcscat_s(token, L"-");
+        wcscat_s(token, ticks);
         if (!events(token, true)) return false;
-        auto command = L"\"" + path + L"\" --restart " + token + L" ";
+        std::wstring command;
+        command.reserve(path.size() + 64);
+        command += L'"';
+        command += path;
+        command += L"\" --restart ";
+        command += token;
+        command += L' ';
 #ifdef TAG_TEST
         command += std::to_wstring(static_cast<int>(fault)) + L" ";
 #endif
@@ -141,7 +172,8 @@ class App {
     Icon running, stopped;
     Handoff child;
     UINT taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
-    bool registered = false, checkSession = false, initialized = false, visible = false;
+    bool registered = false, checkSession = false, polling = false;
+    bool initialized = false, visible = false;
     unsigned shellRetries = 0;
 #ifdef TAG_TEST
     unsigned batches = 0, menuTicks = 0, restored = 0, nextDraws = 0, shellFailures = 0;
@@ -197,7 +229,7 @@ class App {
     void restoreTray() {
         if (child.transferring) return;
         if (notify(NIM_ADD) || notify(NIM_MODIFY)) {
-            KillTimer(window, shellTimer);
+            if (shellRetries) KillTimer(window, shellTimer);
             shellRetries = 0;
 #ifdef TAG_TEST
             ++restored;
@@ -208,33 +240,45 @@ class App {
         }
     }
 
+    bool syncSessionTimer() {
+        const bool needed = checkSession && schedule.running && !schedule.sleeping;
+        if (needed == polling) return true;
+        if (needed) {
+            if (!SetTimer(window, sessionTimer, 5000, nullptr)) return false;
+        } else KillTimer(window, sessionTimer);
+        polling = needed;
+        return true;
+    }
+
     bool resetSchedule() {
-        KillTimer(window, scheduleTimer);
-        KillTimer(window, countdownTimer);
-        KillTimer(window, sessionTimer);
-        if (checkSession && schedule.running && !schedule.sleeping &&
-            !SetTimer(window, sessionTimer, 5000, nullptr)) return false;
+        if (!syncSessionTimer()) return false;
+        // SetTimer replaces the existing deadline when the ID is unchanged.
+        if (schedule.due && !schedule.active()) KillTimer(window, scheduleTimer);
         schedule.reset(GetTickCount64());
         if (schedule.active()) {
 #ifdef TAG_TEST
             if (startupFault == RestartFault::timer) return false;
 #endif
             if (!SetTimer(window, scheduleTimer, schedule.interval, nullptr)) return false;
-            if (menu.open()) SetTimer(window, countdownTimer, 1000, nullptr);
         }
         menu.refresh(window, schedule, true);
         return true;
     }
 
     void reschedule() {
-        if (!resetSchedule()) PostMessageW(window, WM_CLOSE, 0, 0);
+        if (resetSchedule()) return;
+        // A session transition while preparing can also fail to arm a timer.
+        // Abort before acknowledging the transfer in that case.
+        if (!initialized) DestroyWindow(window);
+        else PostMessageW(window, WM_CLOSE, 0, 0);
     }
 
     void cancelRestart() {
         if (child.cancel) SetEvent(child.cancel.get());
-        KillTimer(window, restartTimer);
+        if (child.process) KillTimer(window, restartTimer);
         const bool restore = child.transferring;
         child = {};
+        menu.restartCancelled();
         if (restore) {
             restoreTray();
             reschedule();
@@ -242,10 +286,9 @@ class App {
     }
 
     void runOnce() {
-        if (schedule.checkKeyboard || child.transferring || shellRetries || !visible) return;
-        const bool wasPaused = schedule.paused();
+        if (!initialized || schedule.checkKeyboard || child.transferring || shellRetries || !visible) return;
         if (checkSession) refreshSession();
-        if (wasPaused || schedule.paused()) return;
+        if (schedule.paused()) return;
 #ifdef TAG_TEST
         unsigned calls = 0;
         const auto result = tap([](int) { return false; }, [&](UINT n, INPUT*) -> UINT {
@@ -272,7 +315,7 @@ class App {
     }
 
     void perform(UINT command) {
-        if (child.transferring) return;
+        if (!initialized || child.transferring) return;
         switch (command) {
         case Toggle:
             // A newer user action supersedes the restart snapshot.
@@ -298,7 +341,7 @@ class App {
     }
 
     void timer(UINT_PTR id) {
-        if (child.transferring && id != restartTimer) return;
+        if (!initialized || (child.transferring && id != restartTimer)) return;
         switch (id) {
         case scheduleTimer: {
             const auto now = GetTickCount64();
@@ -313,7 +356,7 @@ class App {
             break;
         }
         case countdownTimer:
-            if (menu.open()) {
+            if (menu.ticking()) {
                 menu.refresh(window, schedule);
 #ifdef TAG_TEST
                 ++menuTicks;
@@ -333,7 +376,7 @@ class App {
                         break;
                     }
                     child.transferring = true;
-                    KillTimer(window, scheduleTimer);
+                    if (schedule.due) KillTimer(window, scheduleTimer);
                     if (!SetEvent(child.go.get())) cancelRestart();
                 } else if (SetEvent(child.go.get())) {
                     // The replacement now has a working tray and schedule.
@@ -343,10 +386,11 @@ class App {
             }
             break;
         case sessionTimer:
-            if (checkSession && schedule.running && !schedule.sleeping) {
-                const bool wasLocked = schedule.locked;
+            if (polling) {
+                const bool wasActive = schedule.active();
                 refreshSession();
-                if (wasLocked != schedule.locked || !checkSession) reschedule();
+                if (wasActive != schedule.active()) reschedule();
+                else if (!checkSession) syncSessionTimer();
             }
             break;
         case shellTimer:
@@ -433,6 +477,11 @@ class App {
             sessionMode = static_cast<SessionMode>(argument);
             return 1;
         case SessionFallback: return checkSession;
+        case SessionPolling: return polling;
+        case Deadline: return static_cast<LRESULT>(schedule.due);
+        case FailCountdown: menu.failCountdown = argument != 0; return 1;
+        case MenuFonts: return menu.hasFonts();
+        case CountdownActive: return menu.ticking();
         case TrayVisible: return visible;
         case ShellFailures:
             notify(NIM_DELETE);
@@ -546,16 +595,15 @@ public:
         refreshSession();
         if (!resetSchedule()) return 1;
         if (parent.ready) {
-            // The original keeps its icon until preparation succeeds. There
-            // is no message pump (and no input) until it commits the transfer.
-            if (!parent.confirm() || !notify(NIM_ADD)) return 1;
+            // The original keeps its icon until preparation succeeds.
+            if (!parent.confirm(window) || !notify(NIM_ADD)) return 1;
 #ifdef TAG_TEST
             if (startupFault == RestartFault::lateStall) {
                 WaitForSingleObject(parent.cancel.get(), 2000);
                 return 1;
             }
 #endif
-            if (!parent.confirm()) return 1;
+            if (!parent.confirm(window)) return 1;
             parent = {};
             // Preparation can wait for the old menu to close. Count the first
             // full interval from commit, keeping the already validated timer.
