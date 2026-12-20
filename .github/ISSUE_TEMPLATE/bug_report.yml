@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Use this form for issues with the tray app, hidden launcher, or Scroll Lock tap behavior.
+        Use this form for issues with the tray app, startup, or Scroll Lock tap behavior.
   - type: textarea
     id: bug
     attributes:
@@ -21,7 +21,7 @@ body:
       label: Steps to reproduce
       description: List the exact steps that trigger the issue.
       placeholder: |
-        1. Double-click Teams Always Green.VBS
+        1. Double-click Teams Always Green.exe
         2. Right-click the tray icon
         3. Select ...
     validations:
@@ -31,8 +31,8 @@ body:
     attributes:
       label: How did you launch it?
       options:
-        - Teams Always Green.VBS
-        - app/runtime/Teams Always Green.ps1
+        - Teams Always Green.exe
+        - Legacy script (v1.x)
         - Startup shortcut
         - Other
     validations:
@@ -45,10 +45,10 @@ body:
     validations:
       required: true
   - type: input
-    id: powershell-version
+    id: app-version
     attributes:
-      label: PowerShell version
-      placeholder: "Run: $PSVersionTable.PSVersion"
+      label: App version
+      placeholder: "Example: 2.0.0 (see Properties > Details)"
   - type: textarea
     id: context
     attributes:

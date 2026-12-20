@@ -8,7 +8,7 @@
   <a href="https://github.com/alexphillips-dev/Teams-Always-Green/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/alexphillips-dev/Teams-Always-Green?label=Release&amp;color=6264A7&amp;logo=github&amp;style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/github/license/alexphillips-dev/Teams-Always-Green?label=License&amp;color=22C55E&amp;style=flat-square"></a>
   <a href="#requirements"><img alt="Windows 10 or 11" src="https://img.shields.io/badge/Windows-10_%7C_11-0078D4?style=flat-square"></a>
-  <a href="#requirements"><img alt="Windows PowerShell 5.1" src="https://img.shields.io/badge/PowerShell-5.1-5391FE?style=flat-square"></a>
+  <a href="#requirements"><img alt="Native x64" src="https://img.shields.io/badge/Native-x64-5391FE?style=flat-square"></a>
   <a href="#install-notes"><img alt="Portable" src="https://img.shields.io/badge/Portable-Yes-22C55E?style=flat-square"></a>
   <br>
   <a href="#what-it-does"><img alt="No application logs" src="https://img.shields.io/badge/App_Logging-None-22C55E?style=flat-square"></a>
@@ -18,7 +18,7 @@
   <a href="https://github.com/alexphillips-dev/Teams-Always-Green/commits/main/"><img alt="Last commit on main" src="https://img.shields.io/github/last-commit/alexphillips-dev/Teams-Always-Green/main?label=Last%20Commit&amp;color=22C55E&amp;style=flat-square"></a>
 </p>
 
-Teams Always Green is a bare-bones Windows tray app that keeps Microsoft Teams presence active by periodically tapping Scroll Lock without leaving Scroll Lock enabled.
+Teams Always Green is a portable Windows tray app that periodically taps Scroll Lock during hands-off work. Teams controls its own presence status.
 
 ## Purpose
 
@@ -26,88 +26,59 @@ Teams Always Green is not designed for malicious use or to help anyone avoid wor
 
 ## What It Does
 
-- Runs quietly from the Windows notification area.
-- Shows a green tray icon while running and a red tray icon while stopped.
-- Provides a right-click tray menu for status, next run, last run, Start/Stop, Run Once Now, Restart, and Exit.
-- Schedules a pair of Scroll Lock taps every 60 seconds while running. The countdown refreshes once per second only while the tray menu is open.
-- Skips a tap if Scroll Lock, Ctrl, Shift, Alt, or a Windows key is held down. The two taps are sent together to preserve the original Scroll Lock state.
-- Pauses during sleep, session lock, or disconnection. Once the session is available again, the app waits a full minute before the next automatic tap. A manual Stop stays in effect.
-- Keeps run times in memory and writes no application logs.
-- Sends no application telemetry.
+- Runs from the Windows notification area. A green dot means running and a red dot means stopped.
+- Schedules a pair of Scroll Lock taps every 60 seconds. Sending both taps together preserves the original toggle state when Windows accepts the full sequence.
+- Skips a tap while Scroll Lock, Ctrl, Shift, Alt or a Windows key is held down. Applications that respond to Scroll Lock may still react to the taps.
+- Pauses on lock, disconnect or sleep. After the session resumes, the next automatic tap is a full minute away. A manual Stop stays in effect.
+- Restores the tray icon after Explorer restarts. Only one instance runs per Windows session.
+- Keeps the last successful run in memory. The app writes no logs, configuration files or history, sends no telemetry and makes no network requests.
 
 ## Requirements
 
-- Windows 10 or Windows 11
-- Windows PowerShell 5.1
+Windows 10 or 11 on x64. The native executable includes its icon and C++ runtime. It runs as the current user without PowerShell, VBScript, .NET, a separate runtime installer or administrator rights.
 
 ## Run
 
-Double-click:
+1. If you already run v1.x, right-click its tray icon and choose **Exit**. Both versions share the single-instance check.
+2. Extract the Windows x64 package. Keep the license with any copy you redistribute.
+3. Double-click **Teams Always Green.exe**. The app starts running in the notification area.
 
-```text
-Teams Always Green.VBS
-```
-
-That launcher starts the PowerShell tray app hidden, with no console window.
-
-Extract the entire ZIP first. If Windows marks the unsigned PowerShell script as downloaded, the launcher asks whether to unblock that file and run it. Choose **Yes** only after reviewing the script and trusting its source. **No** leaves it blocked and exits. Approval applies to that copy of the script. A fresh download may prompt again. The launcher leaves PowerShell execution policies unchanged.
-
-To run it directly from PowerShell:
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "app\runtime\Teams Always Green.ps1"
-```
+The [Windows x64 workflow](https://github.com/alexphillips-dev/Teams-Always-Green/actions/workflows/native.yml) builds the portable package. For a development build, select a successful run on `dev` and download the **Teams-Always-Green-windows-x64** artifact. The source archive contains build inputs. See [Development](#development) to compile it locally.
 
 ## Usage
 
-Right-click the tray icon:
+Right-click the tray icon to open the menu.
 
-- `Status`: shows whether the app is running or stopped.
-- `Next run`: shows the countdown until the next automatic tap.
-- `Last run`: shows the last time Windows accepted the complete tap sequence. The app does not read Teams presence.
-- `Start` / `Stop`: enables or disables automatic tapping.
-- `Run Once Now`: performs one immediate tap.
-- `Restart`: starts a replacement and keeps the current app running if the replacement fails to initialize within 15 seconds.
-- `Exit`: closes the tray app.
+| Item | Behavior |
+| --- | --- |
+| Status | Shows Running or Stopped. |
+| Next run | Counts down only while the menu is open. |
+| Last run | Shows when Windows last accepted a complete tap sequence. The app cannot verify Teams presence. |
+| Start / Stop | Enables or disables automatic tapping. |
+| Run Once Now | Attempts one tap sequence. Restarts the minute interval if running and leaves a stopped schedule stopped. |
+| Restart | Launches a fresh process. The current instance stays active until the replacement initializes, with a 15-second timeout. |
+| Exit | Removes the icon and closes the app. |
 
 ## Install Notes
 
-There is no installer in this bare-bones version. Keep the folder wherever you want to run it from and launch `Teams Always Green.VBS`.
+The executable can run on its own. For optional startup with Windows, put a shortcut to it in `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup`. Replace any old shortcut to the VBScript launcher. The app does not register itself for startup.
 
-To start with Windows, create a shortcut to `Teams Always Green.VBS` in:
-
-```text
-%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup
-```
-
-## Files
-
-```text
-Teams Always Green\
-  Teams Always Green.VBS
-  app\
-    runtime\
-      Teams Always Green.ps1
-  assets\
-    icons\
-      Tray_Icon.ico
-    readme\
-      banner.png
-  LICENSE
-  README.md
-  VERSION
-```
+To uninstall, exit from the tray and remove the executable and any shortcut you created.
 
 ## Development
 
-The [Windows performance tests](https://github.com/alexphillips-dev/Teams-Always-Green/tree/dev/tests/performance) measure startup, CPU, memory, handles and graphics resources. They run separately from the app and simulate keyboard input without sending keystrokes. Use a Git checkout to run them.
+Install Visual Studio 2022 or newer with the MSVC x64 build tools and Windows SDK, plus CMake 3.24 or newer with support for your Visual Studio version. Use a Git checkout and an unlocked interactive Windows desktop to run the full tests.
 
-## Uninstall
+```powershell
+cmake -S . -B build/native -A x64 -DBUILD_TESTING=ON
+cmake --build build/native --config Release --parallel
+ctest --test-dir build/native -C Release --output-on-failure
+cmake --install build/native --config Release --prefix dist
+cpack --config build/native/CPackConfig.cmake -C Release -B build/packages
+```
 
-1. Exit the app from the tray icon.
-2. Delete the app folder.
-3. If you added a Startup shortcut, delete that shortcut.
+The portable files appear in `dist` and the ZIP in `build/packages`. To build just the application, omit `-DBUILD_TESTING=ON` in a fresh build directory. The [native test guide](tests/native/README.md) covers the separate simulated-input build and resource measurements. The original [v1.0.4 scripts and baseline](legacy/v1.0.4/tests/performance/README.md) remain in the Git checkout for comparison. Neither test files nor legacy scripts ship in the native package.
 
 ## License
 
-MIT License. See `LICENSE`.
+MIT License. See [LICENSE](LICENSE).

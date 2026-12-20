@@ -1,2 +1,3 @@
-# Keep the development harness out of portable git archives.
+# Keep tests and the original script runtime out of source archives.
 /tests export-ignore
+/legacy export-ignore

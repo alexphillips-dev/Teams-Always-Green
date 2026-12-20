@@ -21,7 +21,7 @@ body:
       label: Area
       options:
         - Tray app
-        - VBS launcher
+        - Native executable
         - Scroll Lock tap behavior
         - README/documentation
         - Other

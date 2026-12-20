@@ -1,4 +1,7 @@
 # Runtime outputs
+/build/
+/dist/
+/.vs/
 Logs/
 Debug/*.log
 Meta/*.status.json

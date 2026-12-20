@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        This version does not include an installer. Launch it with `Teams Always Green.VBS` or run the PowerShell script directly.
+        Extract the Windows x64 package and double-click `Teams Always Green.exe`. No installer is required.
   - type: textarea
     id: question
     attributes:
