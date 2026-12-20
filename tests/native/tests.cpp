@@ -61,6 +61,23 @@ struct Tray {
         process.reset();
     }
 
+    void restart(bool expectedRunning, RestartFault fault = RestartFault::none) {
+        query(FailRestart, static_cast<LPARAM>(fault));
+        query(Action, Restart);
+        if (fault == RestartFault::delayed)
+            check(query(TrayVisible) && query(RestartPending), "original tray lost during preparation");
+        wait();
+        const auto previous = pid;
+        window = FindWindowW(windowClass, nullptr);
+        check(window && GetWindowThreadProcessId(window, &pid) && pid != previous, "no replacement");
+        process.reset(OpenProcess(SYNCHRONIZE | PROCESS_QUERY_INFORMATION, FALSE, pid));
+        check(process != nullptr, "cannot observe replacement");
+        attach();
+        check(!query(HasLast) && query(TrayVisible) && (query(IsRunning) != 0) == expectedRunning,
+              "replacement lost state or tray");
+        check(query(Remaining) == (expectedRunning ? 60 : 0), "replacement schedule");
+    }
+
     void close() {
         query(Action, Exit);
         wait();
@@ -84,31 +101,137 @@ void unitTests() {
     s.reset(60100);
     check(!s.ready(200000) && !s.due, "locked schedule");
     for (int held : {VK_SCROLL, VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN}) {
-        check(!tap([=](int key) { return key == held; },
-                   [](UINT, INPUT*) -> UINT { throw "held key was ignored"; }), "held key");
+        check(tap([=](int key) { return key == held; },
+                  [](UINT, INPUT*) -> UINT { throw "held key was ignored"; }) == TapResult::skipped, "held key");
     }
-    for (bool initial : {true, false}) {
-        for (unsigned first = 0; first <= 4; ++first) {
-            bool down = false, enabled = initial;
-            unsigned calls = 0;
-            bool ok = tap([](int) { return false; }, [&](UINT count, INPUT* data) {
-                const auto n = calls++ == 0 ? first : 1u;
-                check(n <= count && calls <= 4, "partial input loop");
-                for (unsigned i = 0; i < n; ++i) {
-                    check(data[i].type == INPUT_KEYBOARD && data[i].ki.wVk == VK_SCROLL &&
-                          data[i].ki.dwFlags == (down ? KEYEVENTF_KEYUP : 0u), "input order");
-                    down = !down;
-                    if (down) enabled = !enabled;
+    // Enumerate the possible accepted prefixes for each attempted submission.
+    for (bool initial : {false, true}) {
+        for (UINT first = 0; first <= 4; ++first) {
+            for (UINT blockAt = 1; blockAt <= 5; ++blockAt) {
+                bool down = false, enabled = initial;
+                UINT calls = 0, sent = 0;
+                auto result = tap([](int) { return false; }, [&](UINT count, INPUT* data) {
+                    check(++calls <= 6, "unbounded recovery");
+                    const UINT n = calls == 1 ? first : (sent >= blockAt ? 0u : 1u);
+                    check(n <= count, "invalid suffix");
+                    for (UINT i = 0; i < n; ++i) {
+                        check(data[i].type == INPUT_KEYBOARD && data[i].ki.wVk == VK_SCROLL &&
+                              data[i].ki.dwFlags == (down ? KEYEVENTF_KEYUP : 0u), "input order");
+                        down = !down;
+                        if (down) enabled = !enabled;
+                    }
+                    sent += n;
+                    return n;
+                });
+                if (sent == 4) {
+                    check(result == (first == 4 ? TapResult::complete : TapResult::recovered),
+                          "full sequence not reported");
+                    check(!down && enabled == initial, "toggle changed after complete recovery");
+                } else {
+                    check(result == (sent ? TapResult::interrupted : TapResult::skipped),
+                          "incorrect incomplete result");
+                    if (down) check(calls >= 4, "missing final release attempt");
                 }
-                return n;
-            });
-            check(ok == (first == 4) && !down && enabled == initial, "original toggle");
+            }
         }
     }
-    unsigned calls = 0;
-    check(!tap([](int) { return false; }, [&](UINT, INPUT*) { return ++calls == 1 ? 2u : 0u; }) &&
-          calls == 2, "blocked recovery must terminate");
-    puts("PASS deadline, held keys, blocked and partial input, both toggle states");
+    for (UINT prefix = 1; prefix <= 3; ++prefix) {
+        unsigned calls = 0;
+        auto result = tap([](int) { return false; }, [&](UINT count, INPUT*) {
+            if (++calls == 1) return prefix;
+            return calls == 2 ? 0u : count;
+        });
+        check(result == TapResult::recovered && calls == 3, "transient rejection");
+        if (prefix == 2) continue;
+        calls = 0;
+        result = tap([](int) { return false; }, [&](UINT count, INPUT* events) {
+            if (++calls == 1) return prefix;
+            if (calls < 4) return 0u;
+            check(count == 1 && events->ki.dwFlags == KEYEVENTF_KEYUP, "release only");
+            return 1u;
+        });
+        check(calls == 4 && result == (prefix == 3 ? TapResult::recovered : TapResult::interrupted),
+              "final release result");
+    }
+    puts("PASS deadlines, held keys, all interrupted prefixes, temporary denial, final key-up");
+}
+
+HWND findPopup(HWND owner) {
+    HWND popup = nullptr;
+    EnumThreadWindows(GetWindowThreadProcessId(owner, nullptr), [](HWND w, LPARAM parameter) -> BOOL {
+        wchar_t name[32]{};
+        GetClassNameW(w, name, ARRAYSIZE(name));
+        if (wcscmp(name, L"#32768") != 0) return TRUE;
+        *reinterpret_cast<HWND*>(parameter) = w;
+        return FALSE;
+    }, reinterpret_cast<LPARAM>(&popup));
+    return popup;
+}
+
+std::wstring accessibleName(HWND owner, long index) {
+    auto popup = findPopup(owner);
+    if (!popup) throw "missing popup";
+    IAccessible* menu = nullptr;
+    check(SUCCEEDED(AccessibleObjectFromWindow(popup, static_cast<DWORD>(OBJID_CLIENT), IID_PPV_ARGS(&menu))) && menu,
+          "no accessible menu");
+    VARIANT id{};
+    id.vt = VT_I4;
+    id.lVal = index;
+    BSTR value = nullptr;
+    const auto result = menu->get_accName(id, &value);
+    menu->Release();
+    std::wstring text(value ? value : L"");
+    SysFreeString(value);
+    if (FAILED(result) || text.empty()) {
+        fprintf(stderr, "item %ld, HRESULT 0x%08lx\n", index, static_cast<unsigned long>(result));
+        throw "blank accessible name";
+    }
+    return text;
+}
+
+void openMenu(const Tray& app) {
+    const auto draws = app.query(NextDraws);
+    PostMessageW(app.window, probeMessage, OpenMenu, 0);
+    until([&] { return app.query(MenuOpen) && app.query(NextDraws) > draws; }, "menu did not render");
+}
+void closeMenu(const Tray& app) {
+    app.query(CloseMenu);
+    until([&] { return !app.query(MenuOpen); }, "menu did not close");
+}
+
+void menuTests(const Tray& app) {
+    openMenu(app);
+    check(accessibleName(app.window, 1) == L"Status: Running" &&
+          accessibleName(app.window, 3).starts_with(L"Last run: ") &&
+          accessibleName(app.window, 5) == L"Stop" &&
+          accessibleName(app.window, 6) == L"Run Once Now" &&
+          accessibleName(app.window, 8) == L"Restart" &&
+          accessibleName(app.window, 9) == L"Exit", "wrong accessible names");
+    const auto next = accessibleName(app.window, 2);
+    until([&] { return app.query(MenuTicks) && app.query(NextDraws) >= 2; }, "countdown did not repaint");
+    check(next.starts_with(L"Next run: ") && accessibleName(app.window, 2) != next,
+          "accessible countdown stale");
+    closeMenu(app);
+    auto ticks = app.query(MenuTicks);
+    Sleep(1100);
+    check(ticks == app.query(MenuTicks), "countdown active with menu closed");
+    app.query(Action, Toggle);
+    openMenu(app);
+    check(accessibleName(app.window, 1) == L"Status: Stopped" &&
+          accessibleName(app.window, 2) == L"Next run: stopped" &&
+          accessibleName(app.window, 5) == L"Start", "stopped labels");
+    closeMenu(app);
+    app.query(Action, Toggle);
+    auto resources = [&] {
+        return GetGuiResources(app.process.get(), GR_GDIOBJECTS) + GetGuiResources(app.process.get(), GR_USEROBJECTS);
+    };
+    const auto before = resources();
+    for (unsigned i = 0; i < 40; ++i) {
+        openMenu(app);
+        closeMenu(app);
+    }
+    check(before && resources() <= before + 4, "menu object growth");
+    puts("PASS MSAA names, countdown, stopped labels and 40 menu cycles");
 }
 
 void integrationTests(const wchar_t* path) {
@@ -143,36 +266,91 @@ void integrationTests(const wchar_t* path) {
     check(!app.query(IsPaused), "reconnect");
     puts("PASS duplicate, manual stop, run once, lock, suspend, resume, reconnect");
 
-    PostMessageW(app.window, probeMessage, OpenMenu, 0);
-    until([&] { return app.query(MenuOpen) && app.query(NextDraws); }, "menu did not render");
-    until([&] { return app.query(MenuTicks) && app.query(NextDraws) >= 2; }, "countdown did not repaint");
-    app.query(CloseMenu);
-    until([&] { return !app.query(MenuOpen); }, "menu did not close");
-    auto ticks = app.query(MenuTicks);
-    Sleep(1100);
-    check(ticks == app.query(MenuTicks), "countdown active with menu closed");
+    menuTests(app);
     SendMessageW(app.window, RegisterWindowMessageW(L"TaskbarCreated"), 0, 0);
     check(app.query(ShellRestored) > 0, "taskbar recovery");
-    puts("PASS live menu paint, countdown, closed menu idle, shell restore");
+    const auto batches = app.query(Batches);
+    app.query(ShellFailures, 2);
+    app.query(Action, RunOnce);
+    check(!app.query(TrayVisible) && app.query(Batches) == batches, "input without a tray");
+    app.query(RetryShell);
+    check(!app.query(TrayVisible), "tray retry ended too soon");
+    until([&] { return app.query(TrayVisible); }, "tray registration retry failed");
+    puts("PASS delayed tray registration and shell recovery");
 
-    app.query(FailRestart, 1);
+    app.query(SessionFault, static_cast<LPARAM>(SessionMode::locked));
+    check(app.query(SessionFallback) && app.query(IsPaused) && !app.query(Remaining), "lock on fallback");
+    app.query(Action, RunOnce);
+    check(app.query(Batches) == batches, "fallback allowed input while locked");
+    app.query(SessionSample, static_cast<LPARAM>(SessionMode::unlocked));
+    until([&] { return !app.query(IsPaused); }, "session retry timer did not fire", 7500);
+    check(app.query(Remaining) == 60 && app.query(Batches) == batches,
+          "unlock did not start a fresh interval");
+    app.query(SessionRetry, static_cast<LPARAM>(SessionMode::unknown));
+    check(app.query(IsPaused) && !app.query(Remaining), "unknown session allowed input");
+    app.query(SessionRetry, static_cast<LPARAM>(SessionMode::normal));
+    check(!app.query(SessionFallback) && app.query(Remaining) == 60, "registration not recovered");
+    app.query(Action, Toggle);
+    app.query(SessionFault, static_cast<LPARAM>(SessionMode::locked));
+    app.query(SessionRetry, static_cast<LPARAM>(SessionMode::normal));
+    check(!app.query(IsRunning) && !app.query(Remaining), "manual stop lost during fallback");
+    app.query(Action, Toggle);
+    check(app.query(Remaining) == 60 && !app.query(SessionFallback), "registration on start");
+    puts("PASS session fallback, unknown state, unlock delay, retry and manual stop");
+
+    for (auto failure : {RestartFault::early, RestartFault::timer, RestartFault::tray,
+                         RestartFault::icon, RestartFault::stalled, RestartFault::lateStall}) {
+        app.query(FailRestart, static_cast<LPARAM>(failure));
+        app.query(Action, Restart);
+        check(app.query(RestartPending), "restart fault was not exercised");
+        if (failure == RestartFault::lateStall) {
+            until([&] { return app.query(RestartStage); }, "handoff never entered transfer");
+            check(!app.query(TrayVisible), "original icon still registered during transfer");
+            const auto count = app.query(Batches);
+            app.query(Action, RunOnce);
+            check(app.query(Batches) == count, "old owner still submitting input");
+        }
+        until([&] { return !app.query(RestartPending) && app.query(TrayVisible); },
+              "failed restart did not restore the tray");
+        check(app.query(TrayVisible) && app.query(IsRunning) && app.query(HasLast) &&
+              app.query(Remaining), "failed replacement lost original");
+    }
+    app.query(FailRestart, static_cast<LPARAM>(RestartFault::delayed));
     app.query(Action, Restart);
-    until([&] { return !app.query(RestartPending); }, "failed restart hung");
-    check(app.query(IsRunning) && app.query(HasLast), "failed replacement lost original");
-    app.query(FailRestart, 0);
-    app.query(Action, Restart);
-    app.wait();
-    other.window = FindWindowW(windowClass, nullptr);
-    check(other.window && GetWindowThreadProcessId(other.window, &other.pid) && other.pid != app.pid,
-          "no replacement");
-    other.process.reset(OpenProcess(SYNCHRONIZE | PROCESS_QUERY_INFORMATION, FALSE, other.pid));
-    check(other.process != nullptr, "cannot observe replacement");
-    other.attach();
-    check(!other.query(HasLast) && other.query(IsRunning), "replacement was not fresh");
-    other.query(Accelerate);
-    until([&] { return other.query(Batches) >= 10; }, "timer failed");
-    other.close();
-    puts("PASS failed replacement, live restart, timer and clean exit");
+    app.query(Action, Toggle);
+    check(!app.query(RestartPending) && !app.query(IsRunning), "Stop during restart was ignored");
+    Sleep(500);
+    check(app.query(TrayVisible) && !app.query(IsRunning), "cancelled child took over");
+    app.restart(false, RestartFault::delayed);
+    app.query(Action, Toggle);
+    app.restart(true);
+    puts("PASS early, icon, timer, tray and timeout rollback, stopped and running restart");
+
+    app.query(InputFault, static_cast<LPARAM>(InputFaultMode::blocked));
+    app.query(Action, RunOnce);
+    check(!app.query(HasLast) && app.query(IsRunning), "blocked input recorded");
+    app.query(InputFault, static_cast<LPARAM>(InputFaultMode::partial));
+    app.query(Action, RunOnce);
+    check(app.query(HasLast), "recovery did not update last run");
+    app.query(InputFault, static_cast<LPARAM>(InputFaultMode::interrupted));
+    app.query(Action, RunOnce);
+    check(app.query(KeyboardWarning) && !app.query(IsRunning) && !app.query(Remaining), "unsafe schedule");
+    const auto interrupted = app.query(Batches);
+    openMenu(app);
+    check(accessibleName(app.window, 2) == L"Check Scroll Lock" &&
+          accessibleName(app.window, 5) == L"Start", "keyboard warning not accessible");
+    closeMenu(app);
+    app.query(Action, RunOnce);
+    check(app.query(Batches) == interrupted, "repeated interrupted input");
+    app.restart(false);
+    check(app.query(KeyboardWarning), "restart lost keyboard protection");
+    app.query(Action, Toggle);
+    check(!app.query(KeyboardWarning), "manual acknowledgement failed");
+    app.query(Accelerate);
+    until([&] { return app.query(Batches) >= 10; }, "timer failed");
+    app.close();
+    puts("PASS blocked, recovered and interrupted taps, explicit restart and clean shutdown");
+
 }
 
 struct Sample {
@@ -267,7 +445,9 @@ int wmain(int argc, wchar_t** argv) {
             check(seconds >= 65 && seconds <= 604800, "duration must be 65 to 604800 seconds");
             benchmark(argv[1], seconds);
         } else {
+            check(SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)), "COM initialization");
             integrationTests(argv[1]);
+            CoUninitialize();
         }
         return 0;
     } catch (const char* error) {

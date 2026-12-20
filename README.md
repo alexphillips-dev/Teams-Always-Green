@@ -29,13 +29,15 @@ Teams Always Green is not designed for malicious use or to help anyone avoid wor
 - Runs from the Windows notification area. A green dot means running and a red dot means stopped.
 - Schedules a pair of Scroll Lock taps every 60 seconds. Sending both taps together preserves the original toggle state when Windows accepts the full sequence.
 - Skips a tap while Scroll Lock, Ctrl, Shift, Alt or a Windows key is held down. Applications that respond to Scroll Lock may still react to the taps.
+- If Windows accepts only part of a sequence, the app tries to finish the remaining events. If recovery fails, the app stops, disables Run Once Now and shows **Check Scroll Lock**. Check your keyboard state before selecting **Start**. Windows can block even a final key release.
 - Pauses on lock, disconnect or sleep. After the session resumes, the next automatic tap is a full minute away. A manual Stop stays in effect.
+- If session notifications are unavailable, the running app retries registration and checks session state every five seconds. An unknown state pauses the schedule. Once the app detects an available session again, it starts a fresh minute.
 - Restores the tray icon after Explorer restarts. Only one instance runs per Windows session.
 - Keeps the last successful run in memory. The app writes no logs, configuration files or history, sends no telemetry and makes no network requests.
 
 ## Requirements
 
-Windows 10 or 11 on x64. The native executable includes its icon and C++ runtime. It runs as the current user without PowerShell, VBScript, .NET, a separate runtime installer or administrator rights.
+Windows 10 version 1607 or later, or Windows 11, on x64. The native executable includes its icon and C++ runtime. It runs as the current user without PowerShell, VBScript, .NET, a separate runtime installer or administrator rights.
 
 ## Run
 
@@ -53,10 +55,10 @@ Right-click the tray icon to open the menu.
 | --- | --- |
 | Status | Shows Running or Stopped. |
 | Next run | Counts down only while the menu is open. |
-| Last run | Shows when Windows last accepted a complete tap sequence. The app cannot verify Teams presence. |
+| Last run | Shows when Windows last accepted a complete tap sequence, including a successful recovery. The app cannot verify Teams presence. |
 | Start / Stop | Enables or disables automatic tapping. |
 | Run Once Now | Attempts one tap sequence. Restarts the minute interval if running and leaves a stopped schedule stopped. |
-| Restart | Launches a fresh process. The current instance stays active until the replacement initializes, with a 15-second timeout. |
+| Restart | Preserves Running or Stopped and clears Last Run on success. The original process waits up to 15 seconds for the replacement to take over. It retains or restores the tray if initialization fails. |
 | Exit | Removes the icon and closes the app. |
 
 ## Install Notes

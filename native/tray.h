@@ -1,5 +1,6 @@
 #pragma once
 #include <windows.h>
+#include <oleacc.h>
 #include <array>
 #include <memory>
 #include <string>
@@ -16,11 +17,13 @@ using Icon = Owned<HICON, DestroyIcon>;
 
 constexpr UINT trayMessage = WM_APP + 1;
 constexpr UINT_PTR scheduleTimer = 1, countdownTimer = 2, restartTimer = 3, shellTimer = 4;
+constexpr UINT_PTR sessionTimer = 5;
 enum Command : UINT { Status = 1, Next, Last, Toggle, RunOnce, Restart, Exit };
 constexpr COLORREF green = RGB(34, 197, 94), red = RGB(239, 68, 68);
 
 struct Schedule {
     bool running = true;
+    bool checkKeyboard = false;
     bool sleeping = false;
     bool locked = false;
     bool disconnected = false;
@@ -37,30 +40,42 @@ struct Schedule {
     }
 };
 
-// Keep the two toggles in one batch. If Windows accepts a prefix, only send
-// the remaining events so a key-down is never repeated.
+enum class TapResult { skipped, complete, recovered, interrupted };
+
+// Never replay an accepted prefix. Allow one zero-progress retry after a
+// partial batch. If recovery stalls, prioritize releasing an outstanding key
+// over sending more toggles. Never defer synthetic input to a later session.
 template<class IsDown, class Send>
-bool tap(IsDown down, Send send) {
+TapResult tap(IsDown down, Send send) {
     for (int key : {VK_SCROLL, VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN})
-        if (down(key)) return false;
+        if (down(key)) return TapResult::skipped;
 
     INPUT events[4]{};
     for (unsigned i = 0; i < 4; ++i) {
         events[i].type = INPUT_KEYBOARD;
         events[i].ki.wVk = VK_SCROLL;
-        events[i].ki.dwFlags = i % 2 ? KEYEVENTF_KEYUP : 0;
+        events[i].ki.dwFlags = (i % 2) ? KEYEVENTF_KEYUP : 0;
     }
     UINT sent = send(4, events);
-    if (sent == 4) return true;
-    while (sent && sent < 4) {
+    if (!sent) return TapResult::skipped;
+    if (sent == 4) return TapResult::complete;
+    bool retried = false;
+    while (sent < 4) {
         const UINT more = send(4 - sent, events + sent);
-        if (!more) break;
+        if (!more) {
+            if (retried) break;
+            retried = true;
+        }
         sent += more;
     }
-    return false;
+    if ((sent % 2) && send(1, events + sent) == 1) ++sent;
+    return sent == 4 ? TapResult::recovered : TapResult::interrupted;
 }
 
 class TrayMenu {
+    // MSAA reads these pointers while the popup is open, including on repaint.
+    std::array<MSAAMENUINFO, Exit + 1> names{};
+    std::array<std::array<wchar_t, 128>, Exit + 1> labels{};
     Owned<HMENU, DestroyMenu> menu;
     Owned<HFONT, DeleteObject> font, bold;
     Owned<HBRUSH, DeleteObject> background;
@@ -69,11 +84,12 @@ class TrayMenu {
     bool dark = false, highContrast = false;
     int scale(int pixels) const { return MulDiv(pixels, dpi, 96); }
     std::wstring label(UINT id, const Schedule& state) const;
+    void updateLabel(UINT id, const Schedule& state);
 public:
     bool open() const { return menu != nullptr; }
     UINT show(HWND owner, POINT at, const Schedule& state, bool restarting);
     void onIdle(HWND window) { popup = window; }
-    void refresh(HWND owner, bool all = false);
+    void refresh(HWND owner, const Schedule& state, bool all = false);
     void measure(MEASUREITEMSTRUCT& item) const;
     void draw(const DRAWITEMSTRUCT& item, const Schedule& state) const;
 };
@@ -84,8 +100,13 @@ constexpr wchar_t instanceName[] = L"Local\\TeamsAlwaysGreen-Test";
 constexpr UINT probeMessage = WM_APP + 50;
 enum Probe : WPARAM {
     IsRunning, IsPaused, Batches, Remaining, HasLast, Accelerate, Action, OpenMenu,
-    MenuOpen, MenuTicks, ShellRestored, FailRestart, RestartPending, IsReady, NextDraws, CloseMenu
+    MenuOpen, MenuTicks, ShellRestored, FailRestart, RestartPending, IsReady, NextDraws, CloseMenu,
+    InputFault, KeyboardWarning, SessionFault, SessionRetry, SessionFallback, TrayVisible,
+    ShellFailures, RetryShell, RestartStage, SessionSample
 };
+enum class RestartFault { none, early, timer, tray, stalled, delayed, icon, lateStall };
+enum class InputFaultMode { none, partial, blocked, interrupted };
+enum class SessionMode { normal, locked, unlocked, unknown };
 #else
 constexpr wchar_t windowClass[] = L"TeamsAlwaysGreen.Tray";
 constexpr wchar_t instanceName[] = L"Local\\TeamsAlwaysGreen-BareBones";

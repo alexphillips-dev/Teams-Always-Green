@@ -8,8 +8,9 @@ The portable package includes only the production EXE and the MIT license. The t
 ctest --test-dir build/native -C Release --output-on-failure
 ```
 
-- **unit** checks deadlines and the keyboard sequence with simulated input. It covers held modifiers, Scroll Lock starting on or off, partial acceptance and blocked recovery. It also runs in GitHub Actions.
-- **desktop** needs an unlocked interactive Windows session with Explorer running. It starts the isolated tray, opens its real menu and checks that the countdown repaints and stops when closed. It exercises duplicate startup, manual Stop, Run Once, synthetic power and session messages, simulated Explorer recovery, a failed replacement process and a successful restart.
+- **unit** checks deadlines, held modifiers and both initial Scroll Lock states. It simulates each accepted prefix, blocked and transient recovery and a final key release. It also runs in GitHub Actions.
+- **desktop** needs an unlocked interactive Windows session with Explorer running. It checks Microsoft Active Accessibility names, countdown refresh, 40 open/close cycles, duplicate startup, manual Stop, Run Once, keyboard recovery, session registration failures, unlock delay and delayed tray registration.
+- Restart checks cover early failure, missing icon, timer failure, tray failure, timeout before and after tray transfer, cancellation by Stop and successful replacement in both running states. The probe uses shortened timeouts for failure tests.
 
 The probe uses a different window class and single-instance name. Its keyboard path counts simulated batches. Only the probe includes test commands. The shipping app contains no test switch, measurement code, logging or network reporting.
 
@@ -31,7 +32,7 @@ The last argument is the running window in seconds, from 65 to 604800. Use 25920
 
 Each timed trial uses a fresh process, a three-second warmup and five-second sampling. Batch counts include warmup. CPU is process CPU time as a fraction of one logical processor. A zero reading means no measurable increment. Private memory is committed private bytes. Resident memory is the working set and includes shared pages. The parent reports start, end and sampled peak values to the console. Peaks between samples can be missed.
 
-## v2.0.0 development baseline
+## Initial v2.0.0 development baseline (00286a0)
 
 These local x64 Release measurements are from one Windows 11 machine. The [v1.0.4 results](../../legacy/v1.0.4/tests/performance/README.md) include the PowerShell test fixture and exclude the VBScript launcher. The native probe uses a separate parent process for sampling. Startup endpoints and test overhead differ.
 

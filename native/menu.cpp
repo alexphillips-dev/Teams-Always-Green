@@ -2,7 +2,9 @@
 
 std::wstring TrayMenu::label(UINT id, const Schedule& state) const {
     switch (id) {
+    case Status: return state.running ? L"Status: Running" : L"Status: Stopped";
     case Next:
+        if (state.checkKeyboard) return L"Check Scroll Lock";
         if (!state.running) return L"Next run: stopped";
         if (state.paused()) return L"Next run: paused";
         if (const auto n = state.seconds(GetTickCount64()))
@@ -20,6 +22,12 @@ std::wstring TrayMenu::label(UINT id, const Schedule& state) const {
     case Exit: return L"Exit";
     default: return {};
     }
+}
+
+void TrayMenu::updateLabel(UINT id, const Schedule& state) {
+    auto& text = labels[id];
+    wcscpy_s(text.data(), text.size(), label(id, state).c_str());
+    names[id] = {MSAA_MENU_SIG, static_cast<DWORD>(wcslen(text.data())), text.data()};
 }
 
 UINT TrayMenu::show(HWND owner, POINT at, const Schedule& state, bool restarting) {
@@ -43,15 +51,24 @@ UINT TrayMenu::show(HWND owner, POINT at, const Schedule& state, bool restarting
     bold.reset(CreateFontIndirectW(&metrics.lfMenuFont));
     background.reset(CreateSolidBrush(dark ? RGB(32,32,32) : GetSysColor(COLOR_MENU)));
     menu.reset(CreatePopupMenu());
-    if (!menu) return 0;
+    if (!menu || !font || !bold || !background) {
+        menu.reset();
+        return 0;
+    }
     MENUINFO info{sizeof(info)};
     info.fMask = MIM_BACKGROUND;
     info.hbrBack = background.get();
     SetMenuInfo(menu.get(), &info);
     for (auto id : {Status, Next, Last, Toggle, RunOnce, Restart, Exit}) {
-        if (id == Toggle || id == Restart) AppendMenuW(menu.get(), MF_SEPARATOR, 0, nullptr);
-        const bool disabled = id <= Last || (id == Restart && restarting);
-        AppendMenuW(menu.get(), MF_OWNERDRAW | (disabled ? MF_GRAYED : 0), id, nullptr);
+        updateLabel(id, state);
+        const bool disabled = id <= Last || (id == Restart && restarting) ||
+                              (id == RunOnce && state.checkKeyboard);
+        if (((id == Toggle || id == Restart) && !AppendMenuW(menu.get(), MF_SEPARATOR, 0, nullptr)) ||
+            !AppendMenuW(menu.get(), MF_OWNERDRAW | (disabled ? MF_GRAYED : 0), id,
+                         reinterpret_cast<LPCWSTR>(&names[id]))) {
+            menu.reset();
+            return 0;
+        }
     }
     SetForegroundWindow(owner);
     if (state.active()) SetTimer(owner, countdownTimer, 1000, nullptr);
@@ -64,8 +81,14 @@ UINT TrayMenu::show(HWND owner, POINT at, const Schedule& state, bool restarting
     return cmd;
 }
 
-void TrayMenu::refresh(HWND owner, bool all) {
-    if (!menu || !popup || !IsWindow(popup)) return;
+void TrayMenu::refresh(HWND owner, const Schedule& state, bool all) {
+    if (!menu) return;
+    updateLabel(Next, state);
+    if (all) {
+        for (auto id : {Status, Last, Toggle}) updateLabel(id, state);
+        EnableMenuItem(menu.get(), RunOnce, MF_BYCOMMAND | (state.checkKeyboard ? MF_GRAYED : MF_ENABLED));
+    }
+    if (!popup || !IsWindow(popup)) return;
     RECT rect{};
     if (!all && GetMenuItemRect(owner, menu.get(), 1, &rect)) {
         MapWindowPoints(nullptr, popup, reinterpret_cast<POINT*>(&rect), 2);
@@ -106,7 +129,7 @@ void TrayMenu::draw(const DRAWITEMSTRUCT& item, const Schedule& state) const {
         if (!highContrast) SetTextColor(dc, state.running ? green : red);
         DrawTextW(dc, state.running ? L"Running" : L"Stopped", -1, &area, flags);
     } else {
-        DrawTextW(dc, label(item.itemID, state).c_str(), -1, &area, flags);
+        if (item.itemID <= Exit) DrawTextW(dc, labels[item.itemID].data(), -1, &area, flags);
     }
     RestoreDC(dc, saved);
 }
