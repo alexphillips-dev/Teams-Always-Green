@@ -1,0 +1,31 @@
+# Exercise the real RC and link steps under a comma-containing source path.
+cmake_minimum_required(VERSION 3.24)
+get_filename_component(root "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+set(src "${CMAKE_CURRENT_BINARY_DIR}/path-test/Example, Inc")
+set(bin "${CMAKE_CURRENT_BINARY_DIR}/path-test/output")
+file(MAKE_DIRECTORY "${src}/assets")
+foreach(entry IN ITEMS native cmake VERSION CMakeLists.txt LICENSE)
+  file(COPY "${root}/${entry}" DESTINATION "${src}")
+endforeach()
+file(COPY "${root}/assets/icons" DESTINATION "${src}/assets")
+set(options -G "${GENERATOR}" -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release
+  -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCMAKE_TRY_COMPILE_CONFIGURATION=Release)
+if(PLATFORM)
+  list(APPEND options -A "${PLATFORM}")
+endif()
+if(TOOLSET)
+  list(APPEND options -T "${TOOLSET}")
+endif()
+if(GENERATOR MATCHES "Ninja")
+  list(APPEND options "-DCMAKE_CXX_COMPILER=${CXX}")
+endif()
+execute_process(COMMAND "${CMAKE_COMMAND}" --fresh -S "${src}" -B "${bin}" ${options}
+  COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${CMAKE_COMMAND}" --build "${bin}" --config Release --target tag
+  COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${CMAKE_COMMAND}" --install "${bin}" --config Release --prefix "${bin}/stage"
+  COMMAND_ERROR_IS_FATAL ANY)
+file(STRINGS "${bin}/stage/Teams Always Green.exe" settings REGEX "asInvoker|PerMonitorV2")
+if(NOT settings MATCHES "asInvoker" OR NOT settings MATCHES "PerMonitorV2")
+  message(FATAL_ERROR "Missing execution level or DPI setting in embedded manifest")
+endif()

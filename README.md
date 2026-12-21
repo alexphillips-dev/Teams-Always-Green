@@ -28,13 +28,14 @@ Teams Always Green is not designed for malicious use or to help anyone avoid wor
 
 ## What It Does
 
-- Runs from the Windows notification area. A green dot means running and a red dot means stopped.
+- Runs in the Windows notification area without pop-ups, notification sounds, tray balloons or hover tips. Green means running, red means stopped, and yellow means paused or waiting for a keyboard check. Open the menu for details.
 - Schedules a pair of Scroll Lock taps every 60 seconds. Sending both taps together preserves the original toggle state when Windows accepts the full sequence.
 - Skips a tap while Scroll Lock, Ctrl, Shift, Alt or a Windows key is held down. Applications that respond to Scroll Lock may still react to the taps.
-- If Windows accepts only part of a sequence, the app tries to finish the remaining events. If recovery fails, the app stops, disables Run Once Now and shows **Check Scroll Lock**. Check your keyboard state before selecting **Start**. Windows can block even a final key release.
+- If Windows accepts only part of a sequence, the app tries to finish the remaining events. If recovery fails, the app stops, dismisses any open menu and disables Run Once Now. Reopen the menu and check your keyboard state before selecting **Start**. Windows can block even a final key release.
 - Pauses on lock, disconnect or sleep. After the session resumes, the next automatic tap is a full minute away. Repeated unlock, reconnect and resume notifications leave the countdown alone. A manual Stop stays in effect.
 - If session notifications are unavailable, the running app retries registration and checks session state every five seconds. An unknown state pauses the schedule. Returning from a pause starts a fresh minute. Restoring notifications during uninterrupted use preserves the existing countdown.
-- Restores the tray icon after Explorer restarts, including during an app restart. Manual and automatic taps wait until Windows confirms the icon is registered. Only one instance runs per Windows session.
+- If tray registration fails during an Explorer outage, the app closes the open menu and retries at intervals up to 30 seconds. Manual and automatic taps wait until the tray returns. Only one instance runs per Windows session.
+- If Windows cannot start a required scheduling, session check or tray recovery timer, the app closes silently with exit code 1. Reopen the app to retry.
 - Keeps the last successful run in memory. The app writes no logs, configuration files or history, sends no telemetry and makes no network requests.
 
 ## Requirements
@@ -44,23 +45,25 @@ Windows 10 version 1607 or later, or Windows 11, on x64. The native executable i
 ## Run
 
 1. If you already run v1.x, right-click its tray icon and choose **Exit**. Both versions share the single-instance check.
-2. Download **Teams-Always-Green-v2.0.0-windows-x64.zip** from [v2.0.0](https://github.com/alexphillips-dev/Teams-Always-Green/releases/tag/v2.0.0) and extract it. The matching `.sha256` file is available for [verification](https://github.com/alexphillips-dev/Teams-Always-Green/wiki/Installation-and-upgrades). Keep the license with any copy you redistribute.
+2. Extract **Teams-Always-Green-v2.1.0-windows-x64.zip** from your local build. Published builds and matching SHA-256 files are available on the [releases page](https://github.com/alexphillips-dev/Teams-Always-Green/releases). Check the version before extracting. Keep the license with any copy you redistribute.
 3. Double-click **Teams Always Green.exe**. The app starts running in the notification area.
 
 The [Windows x64 workflow](https://github.com/alexphillips-dev/Teams-Always-Green/actions/workflows/native.yml) builds the portable package. For a development build, select a successful run on `dev` and download the **Teams-Always-Green-windows-x64** artifact. The source archive contains build inputs. See [Development](#development) to compile it locally.
 
 ## Usage
 
-Right-click the tray icon to open the menu.
+Right-click the tray icon to open the menu. Start, Stop and Run Once Now work in place. A double-click on one of these controls counts as a single action. Click outside or press Escape to dismiss the menu. Restart, Exit and a keyboard interruption close it.
+
+**Paused** is automatic. Windows locking, sleep, a disconnected session or an unavailable session state can pause the timer. It starts a fresh minute when the session becomes available again. **Stop** turns off the schedule until you choose **Start**, even if the session locks and unlocks.
 
 | Item | Behavior |
 | --- | --- |
-| Status | Shows Running or Stopped. |
-| Next run | Counts down only while the menu is open. If Windows cannot start the display timer, “scheduled” means the automatic schedule is still active. |
+| Status | Shows Running, Paused or Stopped. A keyboard interruption also shows **Check Scroll Lock**. |
+| Next run | The seconds count down while the menu is open. The standard progress bar moves smoothly, freezes in yellow when paused and starts a fresh minute on resume. If graphics fail, the menu switches to text updates once per second and retries animation on the next open. If the display timer fails, “scheduled” means the automatic schedule is still active. |
 | Last run | Shows when Windows last accepted a complete tap sequence, including a successful recovery. The app cannot verify Teams presence. |
 | Start / Stop | Enables or disables automatic tapping. |
-| Run Once Now | Checks availability when session notifications are unavailable, then attempts one tap sequence if the session is active. Restarts the minute interval if running and leaves a stopped schedule stopped. |
-| Restart | Preserves Running or Stopped and clears Last Run on success. The original process waits up to 15 seconds for the replacement to take over. If you reopen the menu, the transfer waits for you to close it. On failure the original app restores the tray and keeps the next scheduled time. If that time has passed, the countdown starts at 60 seconds when the tray returns. |
+| Run Once Now | Rechecks availability if needed, then attempts one tap sequence. Skipped attempts are silent and leave Last run unchanged. The interval restarts when running. A stopped schedule stays stopped. |
+| Restart | Preserves Running or Stopped and clears Last run on success. The original process waits up to 15 seconds for the replacement, including any time the menu stays open. If the restart fails, the original app restores the tray and shows **Retry Restart** in the menu. Cancelling with Stop leaves the normal Restart label. |
 | Exit | Removes the icon and closes the app. |
 
 ## Install Notes
@@ -74,14 +77,21 @@ To uninstall, exit from the tray and remove the executable and any shortcut you 
 Install Visual Studio 2022 or newer with the MSVC x64 build tools and Windows SDK, plus CMake 3.24 or newer with support for your Visual Studio version. Use a Git checkout and an unlocked interactive Windows desktop to run the full tests.
 
 ```powershell
-cmake -S . -B build/native -A x64 -DBUILD_TESTING=ON
+cmake -S . -B build/native -A x64 -DBUILD_TESTING=ON -DSTRICT_BUILD=ON
 cmake --build build/native --config Release --parallel
 ctest --test-dir build/native -C Release --output-on-failure
 cmake --install build/native --config Release --prefix dist
-cpack --config build/native/CPackConfig.cmake -C Release -B build/packages
+cpack --config build/native/CPackConfig.cmake -C Release -B build/packages/current
+./tests/native/VerifyPackage.ps1
 ```
 
-The portable files appear in `dist`. CPack creates the ZIP and its SHA-256 checksum in `build/packages`. Installation and packaging verify the executable's x64 machine type. To build just the application, omit `-DBUILD_TESTING=ON` in a fresh build directory. The [native test guide](tests/native/README.md) covers the separate simulated-input build and resource measurements. The original [v1.0.4 scripts and baseline](legacy/v1.0.4/tests/performance/README.md) remain in the Git checkout for comparison. Neither test files nor legacy scripts ship in the native package.
+The portable files appear in `dist`. CPack creates the ZIP and SHA-256 file in `build/packages/current`. Keep prior downloads separate from this directory. Installation and packaging verify the executable's x64 machine type. To build just the application, omit `-DBUILD_TESTING=ON` in a fresh build directory. See the [native test guide](tests/native/README.md) for the simulated-input test build. [Legacy scripts](legacy/v1.0.4/tests/performance/README.md) and test tools stay out of the portable package.
+
+## GitHub checks
+
+The Quality Gate requires both Windows builds, noninteractive tests, package verification, workflow linting, Markdown checks and local links. External links run weekly. Dependabot groups weekly action updates for dev. Build artifacts expire after 14 days.
+
+To prepare an unpublished release, update VERSION, the download filename here and the first section of RELEASE_NOTES.md. After merging, run **Windows x64** on main with **Prepare a draft release** selected. The workflow rejects existing tags and releases and attaches the verified ZIP and checksum. Review the draft and [desktop checks](tests/native/README.md#desktop-qualification) before publishing manually.
 
 ## License
 
