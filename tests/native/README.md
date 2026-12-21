@@ -1,6 +1,6 @@
 # Native Windows qualification
 
-The portable package includes only the production EXE and the MIT license. The two test binaries run locally from a build with `BUILD_TESTING=ON`. See the [build instructions](../../README.md#development).
+The portable package includes only the production EXE and the MIT license. The test binaries run locally from a build with `BUILD_TESTING=ON`. See the [build instructions](../../README.md#development).
 
 ## Functional tests
 
@@ -10,12 +10,22 @@ ctest --test-dir build/native -C Release --output-on-failure
 
 - **unit** checks deadlines, held modifiers and both initial Scroll Lock states. It simulates each accepted prefix, blocked and transient recovery and a final key release. It also simulates 72 hours with 1 ms of delay per run and checks for skipped, early and overdue deliveries.
 - **architecture** reads the PE header and requires AMD64. **reject_x86** checks rejection of a 32-bit Windows binary when available. GitHub Actions runs these checks and the unit suite. Both the install and packaging steps check the staged executable.
-- **desktop** needs an unlocked interactive Windows session with Explorer running. It checks Microsoft Active Accessibility names and command states, countdown refresh and timer failure, font and timer cleanup over 40 menu cycles, duplicate startup, manual Stop, Run Once, keyboard recovery and delayed tray registration.
+- **quiet_ui** checks native source files for explicit Windows notification, sound and dialog APIs. **checkout_path** builds and stages the application under a path containing a comma and a space and checks for both the execution level and DPI settings in the executable.
+- **desktop** needs an unlocked interactive Windows session with Explorer running. CI runs it when the runner has an interactive Explorer shell. It verifies accessible names, in-place left and right clicks, double-click suppression, keyboard commands, focus during keyboard interruption, paused progress across menu reopens, animation, resume timing, forced high contrast, simulated 100–200% DPI, screen edges, cache cleanup and silent skipped runs. Keyboard input is simulated.
+- Tray loss tests exercise an open menu with both a future and an expired deadline. They verify dismissal, countdown cleanup, input suppression and recovery after 20 registration failures.
+- Timer tests check exit code 1 for failures of the scheduling, session polling and tray recovery timers. Those failures are silent. The display timer is optional and its failure does not stop scheduling.
+- When Direct2D is active the graphics test forces a frame failure, checks the slower fallback timer and paused label, then reopens the popup and verifies that animation returns.
 - Session tests verify a fresh minute after a pause and an unchanged deadline on duplicate unlock, reconnect and resume events. They exercise the five-second retry timer, recovery without a pause, wake while locked and the first manual request after unlocking a stopped app.
-- Restart checks cover early failure, missing icon, timer failure, tray failure, timeout before and after tray transfer, cancellation by Stop and successful replacement in both running states. With a popup open, the tests check that the replacement answers Windows messages before taking ownership and that a timeout re-enables Restart in that same popup. The probe uses shortened timeouts for failure tests.
+- Restart checks cover startup failure, missing icons, timer or tray failure, timeouts on both sides of the tray transfer, manual cancellation and successful replacement. A failed attempt changes the menu command to Retry Restart. Stop cancels without changing that label to a retry. The probe uses shortened timeouts for failure tests.
 - During transfer the desktop test removes the replacement's icon, sends both windows the Explorer restart notification and checks registration directly with Windows. It covers immediate and delayed recovery, manual commands and stale timer messages. Failed restarts must preserve a future deadline, renew an expired deadline and respect a session lock.
 
 The probe uses a different window class and single-instance name. Its keyboard path counts simulated batches. Only the probe includes test commands. The shipping app contains no test switch, measurement code, logging or network reporting.
+
+## Desktop qualification
+
+Use `ctest --test-dir build/native -C Release -LE interactive --output-on-failure` on headless systems. After packaging, run `./tests/native/Desktop.ps1` on an unlocked desktop. The script runs the interactive tests and checks tray registration, responsiveness and clean exit of the packaged app. It skips launch when an instance already exists. GitHub reports a skip when no interactive Explorer session is available.
+
+The resources test allows a median startup of one second over 11 launches. After warmup it checks for sustained growth above 12 MiB private memory, 16 handles or four GDI or USER objects. Package verification limits the executable to 256 KiB and checks its DLL imports, metadata, architecture, license, ZIP contents and checksum.
 
 ## Performance tests
 

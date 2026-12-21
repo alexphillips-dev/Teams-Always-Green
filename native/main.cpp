@@ -11,7 +11,7 @@
 
 namespace {
 struct StatusIcons {
-    Icon running, stopped;
+    Icon running, stopped, paused;
 };
 
 StatusIcons makeStatusIcons() {
@@ -52,7 +52,7 @@ StatusIcons makeStatusIcons() {
         }
         return Icon(CreateIconIndirect(&icon));
     };
-    return {make(green), make(red)};
+    return {make(runningColor), make(stoppedColor), make(pausedColor)};
 }
 
 std::optional<bool> sessionActive() {
@@ -185,9 +185,18 @@ class App {
     bool registered = false, checkSession = false, polling = false;
     bool initialized = false, visible = false;
     unsigned shellRetries = 0;
+    HICON displayedIcon = nullptr;
+    bool timerFailed = false;
+    HICON statusIcon() const {
+        if (schedule.checkKeyboard) return icons.paused.get();
+        return !schedule.running ? icons.stopped.get() :
+            schedule.paused() ? icons.paused.get() : icons.running.get();
+    }
 #ifdef TAG_TEST
     unsigned batches = 0, menuTicks = 0, restored = 0, nextDraws = 0, shellFailures = 0;
-    bool holdCommit = false;
+    bool holdCommit = false, nativeMenuOnce = false;
+    unsigned lastDraws = 0;
+    UINT_PTR failedTimer = 0;
     Cadence cadence;
     RestartFault startupFault = RestartFault::none;
     SessionMode sessionMode = SessionMode::normal;
@@ -211,20 +220,16 @@ class App {
         NOTIFYICONDATAW data{sizeof(data)};
         data.hWnd = window;
         data.uID = 1;
-        data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
+        // Receive tray input only. Do not request a tooltip or balloon.
+        data.uFlags = NIF_ICON | NIF_MESSAGE;
         data.uCallbackMessage = trayMessage;
-        data.hIcon = schedule.running ? icons.running.get() : icons.stopped.get();
+        data.hIcon = statusIcon();
 #ifdef TAG_TEST
         if (operation == NIM_ADD && startupFault == RestartFault::tray) return false;
         if (operation == NIM_ADD && shellFailures) {
             --shellFailures;
             return false;
         }
-        wcscpy_s(data.szTip, L"Tray performance test");
-#else
-        wcscpy_s(data.szTip, L"Teams Always Green - ");
-        wcscat_s(data.szTip, schedule.statusText());
-        if (schedule.checkKeyboard) wcscat_s(data.szTip, L". Check Scroll Lock.");
 #endif
         if (!Shell_NotifyIconW(operation, &data)) return false;
         if (operation == NIM_ADD) {
@@ -235,8 +240,32 @@ class App {
             }
         }
         if (operation == NIM_DELETE) releaseTray();
-        else visible = true;
+        else {
+            visible = true;
+            displayedIcon = data.hIcon;
+        }
         return true;
+    }
+
+    void dismissPopup() {
+        if (!menu.open()) return;
+        dismissMenu = true;
+        EndMenu();
+    }
+
+    void failTimer() {
+        timerFailed = true;
+        dismissPopup();
+        // A replacement must fail before it tells the original to release its tray.
+        if (!initialized) DestroyWindow(window);
+        else PostMessageW(window, WM_CLOSE, 0, 0);
+    }
+
+    bool armTimer(UINT_PTR id, UINT milliseconds) {
+#ifdef TAG_TEST
+        if (failedTimer == id) return false;
+#endif
+        return SetTimer(window, id, milliseconds, nullptr) != 0;
     }
 
     void restoreTray() {
@@ -251,10 +280,12 @@ class App {
 #endif
             return;
         }
+        dismissPopup();
         if (!shellRetries && schedule.due) KillTimer(window, scheduleTimer);
         if (!initialized) schedule.due = 0;
-        if (++shellRetries > 15 || !SetTimer(window, shellTimer, 1000, nullptr))
-            PostMessageW(window, WM_CLOSE, 0, 0);
+        // Keep the app idle during a long Explorer outage, even after startup.
+        if (shellRetries < 13) ++shellRetries;
+        if (!armTimer(shellTimer, shellRetryMs(shellRetries))) failTimer();
     }
 
     void updateTray() {
@@ -265,7 +296,7 @@ class App {
         const bool needed = checkSession && schedule.running && !schedule.sleeping;
         if (needed == polling) return true;
         if (needed) {
-            if (!SetTimer(window, sessionTimer, 5000, nullptr)) return false;
+            if (!armTimer(sessionTimer, 5000)) return false;
         } else KillTimer(window, sessionTimer);
         polling = needed;
         return true;
@@ -284,18 +315,18 @@ class App {
 #ifdef TAG_TEST
             if (startupFault == RestartFault::timer) return false;
 #endif
-            if (!SetTimer(window, scheduleTimer, static_cast<UINT>(schedule.due - now), nullptr)) return false;
+            if (!armTimer(scheduleTimer, static_cast<UINT>(schedule.due - now))) return false;
         }
         menu.refresh(window, schedule, true);
         return true;
     }
 
     void reschedule(bool preserveDeadline = false) {
-        if (resetSchedule(preserveDeadline)) return;
-        // A session transition while preparing can also fail to arm a timer.
-        // Abort before acknowledging the transfer in that case.
-        if (!initialized) DestroyWindow(window);
-        else PostMessageW(window, WM_CLOSE, 0, 0);
+        if (resetSchedule(preserveDeadline)) {
+            if (initialized && visible && displayedIcon != statusIcon()) updateTray();
+            return;
+        }
+        failTimer();
     }
 
     void availabilityChanged() {
@@ -308,12 +339,13 @@ class App {
         reschedule();
     }
 
-    void cancelRestart() {
+    void cancelRestart(bool failed = true) {
+        schedule.retryRestart = failed;
         if (child.cancel) SetEvent(child.cancel.get());
         if (child.process) KillTimer(window, restartTimer);
         const bool restore = child.transferring;
         child = {};
-        menu.restartCancelled();
+        menu.restartCancelled(schedule);
         if (restore) restoreTray();
     }
 
@@ -339,24 +371,24 @@ class App {
         if (result == TapResult::complete || result == TapResult::recovered) {
             GetLocalTime(&schedule.last);
         } else if (result == TapResult::interrupted) {
-            cancelRestart();
+            if (child.process) cancelRestart(false);
             schedule.running = false;
             schedule.checkKeyboard = true;
-            updateTray();
+            // A focused Stop must never turn into an implicit acknowledgment.
+            dismissPopup();
         }
     }
 
     void perform(UINT command) {
-        if (!initialized || child.transferring) return;
+        if (!initialized || timerFailed || child.transferring) return;
         switch (command) {
         case Toggle:
             // A newer user action supersedes the restart snapshot.
-            if (child.process) cancelRestart();
+            if (child.process) cancelRestart(false);
             schedule.running = !schedule.running;
             schedule.checkKeyboard = false;
             if (schedule.running && checkSession) refreshSession();
             reschedule();
-            updateTray();
             break;
         case RunOnce:
             if (!visible) break;
@@ -365,6 +397,7 @@ class App {
             break;
         case Restart:
             if (child.process) break;
+            schedule.retryRestart = false;
             if (!child.launch(schedule) || !SetTimer(window, restartTimer, 50, nullptr)) cancelRestart();
             break;
         case Exit:
@@ -374,7 +407,11 @@ class App {
     }
 
     void timer(UINT_PTR id) {
-        if (!initialized || (child.transferring && id != restartTimer)) return;
+        if (id == graphicsTimer) {
+            menu.releaseGraphics(window);
+            return;
+        }
+        if (!initialized || timerFailed || (child.transferring && id != restartTimer)) return;
         switch (id) {
         case scheduleTimer: {
             if (!visible) break; // KillTimer cannot remove an already queued tick.
@@ -390,7 +427,7 @@ class App {
                 reschedule();
             } else if (schedule.active() && schedule.due > now) {
                 // An early or stale WM_TIMER must not skip a whole interval.
-                if (!SetTimer(window, scheduleTimer, static_cast<UINT>(schedule.due - now), nullptr))
+                if (!armTimer(scheduleTimer, static_cast<UINT>(schedule.due - now)))
                     reschedule();
             }
             break;
@@ -474,10 +511,87 @@ class App {
         availabilityChanged();
     }
 
+    inline static thread_local App* tracking = nullptr;
+    bool dismissMenu = false;
+    UINT pressed = 0;
+    UINT releaseButton = 0;
+    DWORD pressTime = 0;
+    POINT pressPoint{};
+    MenuClickHistory clicks;
+
+    // TrackPopupMenuEx normally dismisses the popup before delivering a command.
+    // Filter only this thread's menu loop so a toggle can refresh the same popup.
+    static LRESULT CALLBACK filterMenu(int code, WPARAM w, LPARAM l) {
+        if (code == MSGF_MENU && tracking && !tracking->dismissMenu &&
+            tracking->handleMenuInput(*reinterpret_cast<const MSG*>(l))) return TRUE;
+        return CallNextHookEx(nullptr, code, w, l);
+    }
+
+    bool handleMenuInput(const MSG& msg) {
+        switch (msg.message) {
+        case WM_LBUTTONDOWN:
+        case WM_LBUTTONDBLCLK:
+        case WM_RBUTTONDOWN:
+        case WM_RBUTTONDBLCLK:
+            pressed = menu.inlineCommand(msg);
+            pressTime = msg.time;
+            pressPoint = msg.pt;
+            if (!pressed) clicks = {};
+            releaseButton = msg.message == WM_LBUTTONDOWN || msg.message == WM_LBUTTONDBLCLK
+                          ? WM_LBUTTONUP : WM_RBUTTONUP;
+            return pressed != 0;
+        case WM_LBUTTONUP:
+        case WM_RBUTTONUP:
+            if (pressed && msg.message == releaseButton) {
+                const auto command = pressed;
+                pressed = 0;
+                if (menu.inlineCommand(msg) == command) {
+                    const UINT dpi = GetDpiForWindow(window);
+                    if (clicks.accept(command, releaseButton, pressTime, pressPoint, GetDoubleClickTime(),
+                                      GetSystemMetricsForDpi(SM_CXDOUBLECLK, dpi),
+                                      GetSystemMetricsForDpi(SM_CYDOUBLECLK, dpi))) perform(command);
+                } else clicks = {};
+                return true;
+            }
+            break;
+        case WM_KEYDOWN:
+            clicks = {};
+            if (msg.wParam == VK_RETURN || msg.wParam == VK_SPACE) {
+                if (const auto command = menu.inlineCommand(msg)) {
+                    if (!(msg.lParam & (1L << 30))) perform(command);
+                    return true;
+                }
+            }
+            break;
+        }
+        return false;
+    }
+
     void show(POINT at) {
-        if (!initialized || !visible || menu.open() || child.transferring) return;
+        if (!initialized || timerFailed || !visible || menu.open() || child.transferring || tracking) return;
         if (at.x == -1 && at.y == -1) GetCursorPos(&at);
-        perform(menu.show(window, at, schedule, child.process != nullptr));
+        clicks = {};
+        bool redisplay = false;
+        do {
+            dismissMenu = false;
+            pressed = 0;
+            tracking = this;
+            HHOOK filter = nullptr;
+#ifdef TAG_TEST
+            if (nativeMenuOnce) nativeMenuOnce = false;
+            else
+#endif
+                filter = SetWindowsHookExW(WH_MSGFILTER, filterMenu, nullptr, GetCurrentThreadId());
+            const auto command = menu.show(window, at, schedule, child.process != nullptr, redisplay);
+            if (filter) UnhookWindowsHookEx(filter);
+            tracking = nullptr;
+            if (dismissMenu || !command) return;
+
+            // Some activation paths bypass the filter and end native tracking.
+            // Apply the returned action once and restore the popup at its original anchor.
+            perform(command);
+            redisplay = command == Toggle || command == RunOnce;
+        } while (redisplay && initialized && visible && !child.transferring && !schedule.checkKeyboard);
     }
 
 #ifdef TAG_TEST
@@ -495,9 +609,29 @@ class App {
             return 1;
         case Action: perform(static_cast<UINT>(argument)); return 1;
         case OpenMenu: show({100,100}); return 1;
+        case TestDpi: menu.testDpi = static_cast<unsigned>(argument); return 1;
+        case OpenAtPoint: show({GET_X_LPARAM(argument), GET_Y_LPARAM(argument)}); return 1;
+        case NativeMenuOnce: nativeMenuOnce = true; return 1;
+        case MenuClick:
+        case MenuRightClick: {
+            MSG click{};
+            click.hwnd = window;
+            click.time = GetTickCount();
+            click.pt = {GET_X_LPARAM(argument), GET_Y_LPARAM(argument)};
+            click.message = action == MenuClick ? WM_LBUTTONDOWN : WM_RBUTTONDOWN;
+            if (!CallMsgFilterW(&click, MSGF_MENU)) return 0;
+            click.message = action == MenuClick ? WM_LBUTTONUP : WM_RBUTTONUP;
+            return CallMsgFilterW(&click, MSGF_MENU);
+        }
         case MenuOpen: return menu.open();
         case MenuTicks: return menuTicks;
         case NextDraws: return nextDraws;
+        case LastDraws: return lastDraws + menu.frames;
+        case AnimatedMenu: return menu.animated();
+        case BarMilliseconds: return schedule.remainingMs(GetTickCount64());
+        case ForceContrast: menu.forceContrast = argument != 0; return 1;
+        case FailTimer: failedTimer = static_cast<UINT_PTR>(argument); return 1;
+        case FailFrame: menu.failFrame = argument != 0; return 1;
         case CloseMenu: return EndMenu();
         case ShellRestored: return restored;
         case FailRestart: child.fault = static_cast<RestartFault>(argument); return 1;
@@ -568,6 +702,7 @@ class App {
             if (!w && menu.open()) {
 #ifdef TAG_TEST
                 if (reinterpret_cast<DRAWITEMSTRUCT*>(l)->itemID == Next) ++nextDraws;
+                if (reinterpret_cast<DRAWITEMSTRUCT*>(l)->itemID == Last) ++lastDraws;
 #endif
                 menu.draw(*reinterpret_cast<DRAWITEMSTRUCT*>(l), schedule);
                 return TRUE;
@@ -619,6 +754,7 @@ class App {
 
 public:
     explicit App(HANDLE singleInstance) : instance(singleInstance) {}
+
     ~App() { if (window && IsWindow(window)) DestroyWindow(window); }
     int run(HINSTANCE module, Handoff& parent) {
         schedule.running = !parent.stopped;
@@ -636,7 +772,7 @@ public:
 #ifdef TAG_TEST
         if (startupFault == RestartFault::icon) icons.running.reset();
 #endif
-        if (!icons.running || !icons.stopped) return 1;
+        if (!icons.running || !icons.stopped || !icons.paused) return 1;
         WNDCLASSW wc{};
         wc.hInstance = module;
         wc.lpfnWndProc = dispatch;
@@ -644,7 +780,10 @@ public:
         if (!RegisterClassW(&wc) || !CreateWindowExW(WS_EX_TOOLWINDOW, windowClass, L"", WS_POPUP,
             0, 0, 1, 1, nullptr, nullptr, module, this)) return 1;
         refreshSession();
-        if (!resetSchedule()) return 1;
+        if (!resetSchedule()) {
+            timerFailed = true;
+            return 1;
+        }
         if (parent.ready) {
             // The original keeps its icon until preparation succeeds.
             if (!parent.confirm(window) || !notify(NIM_ADD)) return 1;
@@ -664,6 +803,7 @@ public:
         } else if (!notify(NIM_ADD)) {
             restoreTray();
         }
+        if (timerFailed) return 1;
         initialized = true;
         MSG msg{};
         BOOL result;
@@ -671,7 +811,7 @@ public:
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        return result == -1 ? 1 : 0;
+        return result == -1 || timerFailed ? 1 : 0;
     }
 };
 } // namespace

@@ -4,27 +4,170 @@ on:
     branches: [dev, main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      draft:
+        description: Prepare a draft release from the current main commit
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+concurrency:
+  group: windows-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.draft || false }}
+  cancel-in-progress: ${{ !inputs.draft }}
+
 jobs:
   build:
-    runs-on: windows-2022
+    name: MSVC x64 (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Configure
-        run: cmake -S . -B build/native -A x64 -DBUILD_TESTING=ON
-      - name: Build
+        run: cmake -S . -B build/native -A x64 -DBUILD_TESTING=ON -DSTRICT_BUILD=ON
+      - name: Release build with warnings as errors
         run: cmake --build build/native --config Release --parallel
-      - name: Test scheduling, simulated keyboard input and executable architecture
-        run: ctest --test-dir build/native -C Release -E '^desktop$' --output-on-failure
+      - name: Scheduling and double-click tests
+        run: ctest --test-dir build/native -C Release -R '^unit$' --no-tests=error --output-on-failure
+      - name: No notification APIs
+        run: ctest --test-dir build/native -C Release -R '^quiet_ui$' --no-tests=error --output-on-failure
+      - name: Checkout path with spaces and a comma
+        run: ctest --test-dir build/native -C Release -R '^checkout_path$' --no-tests=error --output-on-failure
+      - name: Architecture and other noninteractive checks
+        run: ctest --test-dir build/native -C Release -LE interactive -E '^(unit|quiet_ui|checkout_path)$' --no-tests=error --output-on-failure
       - name: Stage portable files
         run: cmake --install build/native --config Release --prefix dist
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Package ZIP and checksum
+        run: cpack --config build/native/CPackConfig.cmake -C Release -B build/packages/current
+      - name: Version, notes, ZIP integrity, size and dependencies
+        run: ./tests/native/VerifyPackage.ps1
+      - name: Upload portable files
+        if: matrix.os == 'windows-2022'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Teams-Always-Green-windows-x64
           path: dist/
+          retention-days: 14
           if-no-files-found: error
+      - name: Upload verified release files
+        if: matrix.os == 'windows-2022'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-release
+          path: |
+            build/packages/current/*.zip
+            build/packages/current/*.sha256
+          retention-days: 14
+          if-no-files-found: error
+
+  repository:
+    name: Workflow and documentation checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2.3.0
+        with:
+          version: '1.7.12'
+      - uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7 # v25.1.0
+        with:
+          globs: '**/*.md'
+      - name: Check local links
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          args: --offline --include-fragments --no-progress './**/*.md'
+
+  gate:
+    name: Quality Gate
+    needs: [build, repository]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require all mandatory jobs
+        env:
+          WINDOWS: ${{ needs.build.result }}
+          REPOSITORY: ${{ needs.repository.result }}
+        run: test "$WINDOWS" = success && test "$REPOSITORY" = success
+
+  desktop:
+    name: Desktop and resource qualification
+    runs-on: windows-2022
+    if: github.event_name != 'pull_request'
+    timeout-minutes: 12
+    steps:
+      - name: Detect an interactive shell
+        id: shell
+        run: |
+          $session = (Get-Process -Id $PID).SessionId
+          $shell = Get-Process explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $session
+          if (!$shell -or ![Environment]::UserInteractive) {
+            '### Skipped desktop checks — no interactive Explorer session.' >> $env:GITHUB_STEP_SUMMARY
+            Write-Output '::notice::No interactive Explorer session. Desktop, launch and performance tests skipped.'
+          } else {
+            'available=true' >> $env:GITHUB_OUTPUT
+          }
+      - if: steps.shell.outputs.available == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build desktop probes
+        if: steps.shell.outputs.available == 'true'
+        run: |
+          cmake -S . -B build/native -A x64 -DBUILD_TESTING=ON -DSTRICT_BUILD=ON
+          if ($LASTEXITCODE) { exit 1 }
+          cmake --build build/native --config Release --parallel
+      - name: Desktop integration, launch and resource budgets
+        if: steps.shell.outputs.available == 'true'
+        run: |
+          cpack --config build/native/CPackConfig.cmake -C Release -B build/packages/current
+          if ($LASTEXITCODE) { exit 1 }
+          ./tests/native/Desktop.ps1
+
+  release:
+    name: Prepare draft only
+    needs: [gate, desktop]
+    if: github.event_name == 'workflow_dispatch' && inputs.draft && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: verified-release
+          path: package
+      - name: Refuse existing tags or releases and attach the checked ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(tr -d '\r\n' < VERSION)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          zip="Teams-Always-Green-$tag-windows-x64.zip"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name' > existing.txt
+          gh api --paginate "repos/$GITHUB_REPOSITORY/tags" --jq '.[].name' >> existing.txt
+          if grep -Fxq "$tag" existing.txt; then
+            echo "::error::A tag, draft or release already exists for $tag"
+            exit 1
+          fi
+          (cd package && sha256sum --check "$zip.sha256")
+          awk '/^---[[:space:]]*$/ { exit } { print }' RELEASE_NOTES.md > notes.md
+          gh release create "$tag" "package/$zip" "package/$zip.sha256" \
+            --draft --target "$GITHUB_SHA" --title "Teams Always Green $version" --notes-file notes.md

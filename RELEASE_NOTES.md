@@ -1,3 +1,22 @@
+# Teams Always Green 2.1.0
+
+## Windows x64 portable build
+
+Extract **Teams-Always-Green-v2.1.0-windows-x64.zip**, exit any previous instance and launch **Teams Always Green.exe**. Keep the included license with the executable. Compare the ZIP with its matching SHA-256 file.
+
+## Changes since 2.0.0
+
+- The compact tray menu follows the Windows theme. Its progress bar moves smoothly and freezes in yellow when Windows pauses the session. Resuming starts a fresh minute.
+- Start, Stop and Run Once Now keep the menu open. A double-click on the same command counts once. Click outside or press Escape to dismiss the menu.
+- The app runs without notification pop-ups, sounds, balloons, error dialogs or tray hover tips. Skipped runs leave Last run unchanged. A restart failure changes the menu command to Retry Restart. A required timer failure exits silently with code 1.
+- Check Scroll Lock stays visible in the menu after interrupted input. Check your keyboard before choosing Start. The app dismisses any open menu when this happens so a pending Stop cannot inadvertently restart it.
+- Explorer outages close stale menus and suspend scheduled operations until tray registration succeeds. Graphics failures use a slower text display until the next menu opening.
+- The manifest is embedded through the resource compiler, so the MSVC build works in checkout paths containing commas. Release tests cover this path, notification APIs, multiple monitors, display scaling, repeated clicks and recovery after failures.
+
+Microsoft Teams controls its own presence. The app cannot confirm a Teams status change.
+
+---
+
 # Teams Always Green 2.0.0
 
 This is the first native Windows release. The portable x64 executable replaces the VBScript launcher and PowerShell runtime from v1.0.2. The 60-second interval and familiar tray controls remain.

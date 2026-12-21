@@ -17,24 +17,63 @@ using Icon = Owned<HICON, DestroyIcon>;
 
 constexpr UINT trayMessage = WM_APP + 1;
 constexpr UINT_PTR scheduleTimer = 1, countdownTimer = 2, restartTimer = 3, shellTimer = 4;
-constexpr UINT_PTR sessionTimer = 5;
+constexpr UINT_PTR sessionTimer = 5, graphicsTimer = 6;
 enum Command : UINT { Status = 1, Next, Last, Toggle, RunOnce, Restart, Exit };
-constexpr COLORREF green = RGB(34, 197, 94), red = RGB(239, 68, 68);
+constexpr COLORREF runningColor = RGB(34, 197, 94), stoppedColor = RGB(239, 68, 68);
+constexpr COLORREF pausedColor = RGB(250, 204, 21);
+
+constexpr UINT shellRetryMs(unsigned failures) {
+    return failures <= 3 ? 1000u : failures <= 5 ? 2000u : failures <= 8 ? 5000u :
+           failures <= 12 ? 15000u : 30000u;
+}
+
+// Only completed mouse activations participate in a double click. Compare
+// down times and screen positions, keeping left and right clicks independent.
+struct MenuClickHistory {
+    UINT command = 0, button = 0;
+    DWORD time = 0;
+    POINT point{};
+
+    bool accept(UINT id, UINT up, DWORD now, POINT at, DWORD delay, int width, int height) {
+        const RECT bounds{point.x - width / 2, point.y - height / 2,
+                          point.x + (width + 1) / 2, point.y + (height + 1) / 2};
+        if (id == command && button == up && now - time <= delay && PtInRect(&bounds, at)) {
+            command = 0;
+            return false;
+        }
+        *this = {id, up, now, at};
+        return true;
+    }
+};
 
 struct Schedule {
     bool running = true;
     bool checkKeyboard = false;
+    bool retryRestart = false;
     bool sleeping = false;
     bool locked = false;
     bool disconnected = false;
     DWORD interval = 60'000;
     ULONGLONG due = 0;
+    DWORD frozenMs = interval;
     SYSTEMTIME last{};
 
-    const wchar_t* statusText() const { return running ? L"Running" : L"Stopped"; }
+    bool showingPause() const { return running && paused(); }
+    const wchar_t* statusText() const {
+        return !running ? L"Stopped" : paused() ? L"Paused" : L"Running";
+    }
     bool paused() const { return sleeping || locked || disconnected; }
     bool active() const { return running && !paused(); }
-    void reset(ULONGLONG now) { due = active() ? now + interval : 0; }
+    DWORD remainingMs(ULONGLONG now) const {
+        if (showingPause()) return frozenMs;
+        return due > now ? static_cast<DWORD>(due - now) : 0;
+    }
+    void reset(ULONGLONG now) {
+        // Capture only the first transition. A lock and sleep can overlap.
+        if (showingPause() && due) frozenMs = due > now ? static_cast<DWORD>(due - now) : 0;
+        else if (!showingPause()) frozenMs = interval;
+        due = active() ? now + interval : 0;
+    }
     bool ready(ULONGLONG now) const { return active() && due && now >= due; }
     unsigned seconds(ULONGLONG now) const {
         return due > now ? static_cast<unsigned>((due - now + 999) / 1000) : 0;
@@ -73,7 +112,10 @@ TapResult tap(IsDown down, Send send) {
     return sent == 4 ? TapResult::recovered : TapResult::interrupted;
 }
 
+struct MenuPainter;
+
 class TrayMenu {
+    std::unique_ptr<MenuPainter> renderer;
     // MSAA reads these pointers while the popup is open, including on repaint.
     std::array<MSAAMENUINFO, Exit + 1> names{};
     wchar_t labels[Exit + 1][128]{};
@@ -84,18 +126,25 @@ class TrayMenu {
     bool dark = false, highContrast = false, counting = false;
     void countdown(HWND owner, bool active);
     void close(HWND owner);
-    int scale(int pixels) const { return MulDiv(pixels, dpi, 96); }
+    int scale(int pixels) const { return MulDiv(pixels, static_cast<int>(dpi), 96); }
+    unsigned displayedSeconds = 0;
     void updateLabel(UINT id, const Schedule& state);
 public:
 #ifdef TAG_TEST
-    bool failCountdown = false;
+    unsigned frames = 0, testDpi = 0;
+    bool failCountdown = false, forceContrast = false, failFrame = false;
     bool hasFonts() const { return font || bold; }
+    bool animated() const { return renderer != nullptr; }
 #endif
+    TrayMenu();
+    ~TrayMenu();
+    void releaseGraphics(HWND owner);
     bool open() const { return menu != nullptr; }
     bool ticking() const { return counting; }
-    void restartCancelled();
-    UINT show(HWND owner, POINT at, const Schedule& state, bool restarting);
-    void onIdle(HWND window) { popup = window; }
+    void restartCancelled(const Schedule& state);
+    UINT inlineCommand(const MSG& msg) const;
+    UINT show(HWND owner, POINT at, const Schedule& state, bool restarting, bool redisplay);
+    void onIdle(HWND window);
     void refresh(HWND owner, const Schedule& state, bool all = false);
     void measure(MEASUREITEMSTRUCT& item) const;
     void draw(const DRAWITEMSTRUCT& item, const Schedule& state) const;
@@ -111,7 +160,9 @@ enum Probe : WPARAM {
     InputFault, KeyboardWarning, SessionFault, SessionRetry, SessionFallback, TrayVisible,
     ShellFailures, RetryShell, RestartStage, SessionSample, FailCountdown, MenuFonts,
     Deadline, SessionPolling, CountdownActive, BeginTiming, EndTiming, TotalDrift,
-    MaxDelay, MissedRuns, TimingInterrupted, HoldCommit, ExpireDeadline
+    MaxDelay, MissedRuns, TimingInterrupted, HoldCommit, ExpireDeadline,
+    BarMilliseconds, LastDraws, ForceContrast, FailTimer, FailFrame, AnimatedMenu,
+    TestDpi, OpenAtPoint, MenuClick, MenuRightClick, NativeMenuOnce
 };
 enum class RestartFault { none, early, timer, tray, stalled, delayed, icon, lateStall };
 enum class InputFaultMode { none, partial, blocked, interrupted };

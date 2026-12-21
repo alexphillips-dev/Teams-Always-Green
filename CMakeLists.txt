@@ -18,15 +18,23 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 string(REPLACE "/O2 /Ob2" "/O1" CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
 add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
 add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/W4;/permissive-;/utf-8;/EHsc>")
+option(STRICT_BUILD "Treat MSVC warnings as errors" OFF)
+if(STRICT_BUILD)
+  add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/WX>")
+  add_link_options(/WX)
+endif()
 configure_file(native/app.rc.in app.rc @ONLY)
 
 function(tray_target target)
   add_executable(${target} WIN32 native/main.cpp native/menu.cpp
-    "${CMAKE_CURRENT_BINARY_DIR}/app.rc" native/app.manifest)
+    "${CMAKE_CURRENT_BINARY_DIR}/app.rc")
+  # RC embeds the manifest so a comma in the checkout is never parsed as a
+  # /MANIFESTINPUT option delimiter. Disable the linker's second manifest.
+  target_link_options(${target} PRIVATE /MANIFEST:NO)
   target_include_directories(${target} PRIVATE native)
   target_compile_options(${target} PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:/GL>")
   target_link_options(${target} PRIVATE "$<$<CONFIG:Release>:/LTCG;/OPT:REF;/OPT:ICF>")
-  target_link_libraries(${target} PRIVATE shell32 user32 gdi32 advapi32 wtsapi32)
+  target_link_libraries(${target} PRIVATE shell32 user32 gdi32 advapi32 wtsapi32 d2d1 dwrite dwmapi)
 endfunction()
 
 tray_target(tag)
@@ -42,10 +50,19 @@ if(BUILD_TESTING)
   target_include_directories(tag_probe PRIVATE tests/native)
   target_compile_definitions(tag_probe PRIVATE TAG_TEST)
   add_executable(tag_tests tests/native/tests.cpp)
+  add_executable(tag_smoke tests/native/smoke.cpp)
+  target_include_directories(tag_smoke PRIVATE native)
+  target_link_libraries(tag_smoke PRIVATE shell32 user32)
   target_link_libraries(tag_tests PRIVATE oleacc oleaut32 ole32 shell32)
   target_include_directories(tag_tests PRIVATE native)
   add_dependencies(tag_tests tag_probe)
   add_test(NAME unit COMMAND tag_tests --unit)
+  add_test(NAME quiet_ui COMMAND "${CMAKE_COMMAND}" -P
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/QuietUI.cmake")
+  add_test(NAME checkout_path COMMAND "${CMAKE_COMMAND}"
+    "-DGENERATOR=${CMAKE_GENERATOR}" "-DPLATFORM=${CMAKE_GENERATOR_PLATFORM}"
+    "-DCXX=${CMAKE_CXX_COMPILER}" "-DTOOLSET=${CMAKE_GENERATOR_TOOLSET}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native/CheckoutPath.cmake")
   add_test(NAME architecture COMMAND "${CMAKE_COMMAND}" "-DEXECUTABLE=$<TARGET_FILE:tag>"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyX64.cmake")
   if(EXISTS "$ENV{SystemRoot}/SysWOW64/cmd.exe")
@@ -55,6 +72,9 @@ if(BUILD_TESTING)
   endif()
   add_test(NAME desktop COMMAND tag_tests "$<TARGET_FILE:tag_probe>")
   set_tests_properties(desktop PROPERTIES TIMEOUT 45)
+  add_test(NAME resources COMMAND tag_tests "$<TARGET_FILE:tag_probe>" --resources)
+  set_tests_properties(desktop resources PROPERTIES LABELS interactive RUN_SERIAL TRUE)
+  set_tests_properties(resources PROPERTIES TIMEOUT 60)
 endif()
 
 set(CPACK_GENERATOR ZIP)
