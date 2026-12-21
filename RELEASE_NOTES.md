@@ -1,17 +1,40 @@
 # Teams Always Green 2.1.0
 
-## Windows x64 portable build
+The tray menu stays open while you control the schedule. A smooth countdown shows when the next run is due, and the app keeps status messages inside the menu.
 
-Extract **Teams-Always-Green-v2.1.0-windows-x64.zip**, exit any previous instance and launch **Teams Always Green.exe**. Keep the included license with the executable. Compare the ZIP with its matching SHA-256 file.
+## Download and upgrade
 
-## Changes since 2.0.0
+1. Download **Teams-Always-Green-v2.1.0-windows-x64.zip** and its matching SHA-256 file. [Verify the download](https://github.com/alexphillips-dev/Teams-Always-Green/wiki/Installation-and-upgrades) before extracting it.
+2. Choose **Exit** on the old tray icon. Extract the ZIP and keep the included MIT license with the executable.
+3. Open **Teams Always Green.exe**. If you moved the app, update any Windows Startup shortcut.
 
-- The compact tray menu follows the Windows theme. Its progress bar moves smoothly and freezes in yellow when Windows pauses the session. Resuming starts a fresh minute.
-- Start, Stop and Run Once Now keep the menu open. A double-click on the same command counts once. Click outside or press Escape to dismiss the menu.
-- The app runs without notification pop-ups, sounds, balloons, error dialogs or tray hover tips. Skipped runs leave Last run unchanged. A restart failure changes the menu command to Retry Restart. A required timer failure exits silently with code 1.
-- Check Scroll Lock stays visible in the menu after interrupted input. Check your keyboard before choosing Start. The app dismisses any open menu when this happens so a pending Stop cannot inadvertently restart it.
-- Explorer outages close stale menus and suspend scheduled operations until tray registration succeeds. Graphics failures use a slower text display until the next menu opening.
-- The manifest is embedded through the resource compiler, so the MSVC build works in checkout paths containing commas. Release tests cover this path, notification APIs, multiple monitors, display scaling, repeated clicks and recovery after failures.
+## Changes since v2.0.0
+
+### Tray menu and countdown
+
+- The compact menu uses smaller text, tighter spacing and a layout that follows the Windows theme and display scaling. High contrast uses Windows system colors.
+- **Start**, **Stop** and **Run Once Now** keep the menu open. A double-click counts once. Click outside or press Escape to dismiss the menu.
+- The progress bar moves smoothly between one-second updates. Animation runs only while the menu is open. If rendering fails, the countdown switches to text and retries animation on the next open.
+- **Paused** appears in yellow and the bar freezes in place. Windows can pause the schedule during lock, sleep or a disconnected session. When the session becomes available again, a fresh minute starts. **Stop** keeps the schedule off until you choose **Start**.
+
+### Silent operation and recovery
+
+- The app uses no notification pop-ups, balloons, sounds, error dialogs or tray hover tips. Skipped runs leave **Last run** unchanged.
+- If a partial key sequence cannot be completed, the app stops and closes the menu to prevent an accidental restart. **Check Scroll Lock** stays visible when you reopen it. Check your keyboard before choosing **Start**.
+- If Explorer loses the tray icon, the app dismisses stale menus and holds manual and scheduled taps until registration succeeds. Retries back off to 30 seconds.
+- If a restart fails, the original app restores the tray and offers **Retry Restart**. If a required scheduling, session or recovery timer fails, the app exits silently with code 1. A display timer failure leaves scheduling active.
+
+### Build and reliability checks
+
+- The resource compiler embeds the Windows manifest so builds work in checkout paths containing spaces and commas.
+- GitHub checks strict MSVC builds on Windows Server 2022 and 2025, scheduling, x64 architecture, x86 rejection, notification APIs and checkout paths.
+- Interactive tests cover tray registration, clean exit, keyboard and mouse controls, scaling, multiple monitors, session changes and recovery after failures. Short resource tests check startup time, memory, handles and graphics objects.
+
+### Packaging and release process
+
+- Package checks verify the executable version, release notes, ZIP contents, license, SHA-256 checksum, DLL imports and 256 KiB executable size limit.
+- Pull requests to main require the Quality Gate and resolved conversations. Both branches block deletion and force pushes. Workflow syntax, Markdown and local links are checked on changes. External links and Dependabot updates run weekly.
+- GitHub cancels superseded builds and retains artifacts for 14 days. The manual release workflow checks for duplicate versions and prepares a draft with the verified ZIP and checksum.
 
 Microsoft Teams controls its own presence. The app cannot confirm a Teams status change.
 
